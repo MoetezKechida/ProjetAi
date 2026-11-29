@@ -11,10 +11,10 @@ from typing import Dict, List, Optional, Tuple
 
 from environment import State
 
-from .algorithms import UCS, Astar
+from .algorithms import UCS, Astar, Greedy
 from .allocation import AllocationConfig, AllocationProblem, Kind
 
-METHODS = {"ucs": UCS, "astar": Astar}
+METHODS = {"ucs": UCS, "astar": Astar, "greedy": Greedy}
 
 
 @dataclass

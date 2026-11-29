@@ -66,3 +66,10 @@ class UCS:
 class Astar(UCS):
     def priority(self, node: Node):
         return node.cost + self.problem.h(node.state)
+
+
+class Greedy(UCS):
+    """Greedy best-first: follows h only and ignores the cost already paid.
+    Fast, but NOT optimal - kept as a baseline to show why A* needs g + h."""
+    def priority(self, node: Node):
+        return self.problem.h(node.state)

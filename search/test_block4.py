@@ -12,7 +12,7 @@ from interface import apply_event, load_events, load_scenario
 from reasoning import Reasoner
 
 from . import allocate, search
-from .algorithms import UCS, Astar
+from .algorithms import UCS, Astar, Greedy
 from .allocation import AllocationConfig, AllocationProblem, Kind
 from .benchmark import generate
 from .problem import Problem
@@ -170,6 +170,18 @@ class TestOptimality(unittest.TestCase):
                         with self.subTest(n=n, seed=seed, symmetry=symmetry,
                                           algo=type(algo).__name__):
                             self.assertEqual(algo.solve().cost, reference)
+
+    def test_greedy_is_valid_but_not_always_optimal(self):
+        worse = 0
+        for n in (4, 6, 8):
+            for seed in range(5):
+                data = generate(n, seed)
+                optimal = UCS(AllocationProblem(*data)).solve().cost
+                greedy = Greedy(AllocationProblem(*data)).solve()
+                self.assertIsNotNone(greedy)                     # always reaches a goal
+                self.assertGreaterEqual(greedy.cost, optimal)    # never better than optimal
+                worse += greedy.cost > optimal
+        self.assertGreater(worse, 0)                             # ...and sometimes worse
 
     def test_heuristic_never_overestimates(self):
         for n in (4, 8, 12):

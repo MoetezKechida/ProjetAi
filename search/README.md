@@ -6,8 +6,8 @@ should the agent select?
 
 ```
 python -m search.demo                        # the brief's scenario + replanning
-python -m search.benchmark                   # UCS vs A* on generated scenarios + ablation
-python -m unittest search.test_block4 -v     # 28 tests
+python -m search.benchmark                   # UCS vs A* vs Greedy + ablation -> search/reports/
+python -m unittest search.test_block4 -v     # 29 tests
 python cli.py scenario_example.json          # interactive: type 'help'
 ```
 
@@ -15,8 +15,8 @@ CLI commands (in `search/cli_commands.py`, forwarded by `cli.py` like the Block 
 
 | command | effect |
 |---|---|
-| `allocate [astar\|ucs]` | best allocation for the current requirements |
-| `compare` | UCS vs A\* on the current problem: cost, states expanded, time |
+| `allocate [astar\|ucs\|greedy]` | best allocation for the current requirements |
+| `compare` | UCS vs A\* vs Greedy on the current problem: cost, states expanded, time |
 | `apply` | carry out the last allocation; refused if the environment changed since (re-run `allocate`) |
 | `hard on\|off` | hard constraints vs penalties |
 | `penalty <unmet1\|unmet2\|unmet3\|fallback\|resource> <value>` | change a cost |
@@ -104,6 +104,8 @@ Needs the patient already covers are removed first (replanning).
 * **UCS** expands the frontier node with the lowest `g(n)`; the goal is tested when a node is
   *removed* from the frontier, so the first goal found is the cheapest.
 * **A\*** is UCS with priority `f(n) = g(n) + h(n)` (it only overrides `priority`).
+* **Greedy best-first** (baseline) uses priority `h(n)` only: it ignores the cost already paid.
+  Fast, but not optimal; it is there to show *why* A\* needs `g + h`.
 * **Graph search:** a closed set avoids expanding two equivalent states. Two states are equivalent
   when `key(state)` is equal; for the hospital, `key = (i, free resources)`, because the future
   choices and costs depend only on the next need and on what is still free, not on who holds the
@@ -125,34 +127,52 @@ free now**: 1 if a matching resource is free, else 41 if a substitute is free, e
 
 ## Results
 
-All variants return the same (optimal) cost; this is checked by the tests and by the benchmark.
+`python -m search.benchmark` writes everything to [`reports/`](reports/): the raw numbers
+(`benchmark.json`), the full tables (`benchmark.md`) and the chart below (`benchmark.png`,
+needs matplotlib). 40 generated scenarios: 8 sizes × 5 seeds. Times depend on the machine.
+
+![UCS vs A* vs Greedy](reports/benchmark.png)
+
+**UCS vs A\* vs Greedy** (mean over 5 scenarios per size, both optimisations on):
+
+| patients | method | states expanded | time | optimal | cost above optimum |
+|---:|---|---:|---:|---:|---:|
+| 8 | UCS | 223 | 11 ms | 5/5 | 0 % |
+| 8 | A\* | 141 | 12 ms | 5/5 | 0 % |
+| 8 | Greedy | 15 | 0.7 ms | 3/5 | +2.8 % |
+| 16 | UCS | 1 631 | 119 ms | 5/5 | 0 % |
+| 16 | A\* | 1 285 | 231 ms | 5/5 | 0 % |
+| 16 | Greedy | 30 | 2.4 ms | 1/5 | +3.6 % |
+| 30 | UCS | 5 455 | 366 ms | 5/5 | 0 % |
+| 30 | A\* | 4 525 | 1 297 ms | 5/5 | 0 % |
+| 30 | Greedy | 56 | 7 ms | 1/5 | +2.0 % |
+
+Over the 40 scenarios Greedy is optimal 17 times; UCS and A\* always are.
 
 **Ablation**, 8 generated patients (13 needs), UCS:
 
 | graph search | symmetry | states expanded | time |
 |---|---|---|---|
-| no | no | 17 044 | 10.2 s |
-| no | yes | 1 103 | 42 ms |
-| yes | no | 184 | 2.4 ms |
-| yes | yes | **68** | **0.5 ms** |
+| no | no | 17 044 | ~10 s |
+| no | yes | 1 103 | ~50 ms |
+| yes | no | 184 | ~3 ms |
+| yes | yes | **68** | **< 1 ms** |
 
-**UCS vs A\*** (both optimisations on):
+**Discussion.**
 
-| patients | needs | UCS expanded | UCS time | A\* expanded | A\* time |
-|---|---|---|---|---|---|
-| 8 | 13 | 68 | 0.5 ms | 61 | 1.5 ms |
-| 12 | 20 | 143 | 1.2 ms | 136 | 4.5 ms |
-| 20 | 31 | 251 | 1.7 ms | 223 | 8.8 ms |
-| 30 | 47 | 2 344 | 43 ms | 1 911 | 199 ms |
-
-On the demo's replanning problem: UCS expands 16 states, A\* 7, same cost.
-
-**Discussion.** A\* always expands fewer states, but it is slower here: computing `h` costs
-O(remaining needs) per state, and `h` ignores competition between patients for the same resource,
-so it guides poorly when most of the cost comes from unavoidable unmet penalties. A stronger
-heuristic that lets each free resource be counted only once was tried and gained almost nothing.
-The decisive gains came from the **formulation** (equivalent states, interchangeable resources),
-not from the heuristic: 250× fewer states at 8 patients.
+* **The formulation matters more than the heuristic.** Detecting equivalent states and
+  interchangeable resources cuts the search by 250× at 8 patients; the heuristic alone saves
+  17–37 % of the states.
+* **A\* always expands fewer states than UCS, but is slower in time** here: computing `h` costs
+  O(remaining needs) per state, and `h` ignores competition between patients for the same
+  resource, so it guides poorly when most of the cost comes from unavoidable unmet penalties.
+  A stronger heuristic that counts each free resource only once was tried and gained almost nothing.
+* **Greedy shows why A\* needs `g`.** It expands about one state per need (it never backtracks)
+  but returns a worse allocation in 23 of the 40 scenarios. Typical mistake (4 patients, seed 4:
+  three critical patients, one cardiologist): to keep D1 free for later, Greedy gives P1 the general
+  doctor as a fallback (+41) without counting that cost, because it only looks at what remains.
+  It ends with two critical needs unmet (cost 289) where UCS/A\* leave one critical and one
+  priority-2 need unmet (cost 259).
 
 ## Limits
 
