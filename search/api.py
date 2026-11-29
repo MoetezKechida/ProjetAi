@@ -69,9 +69,9 @@ def search(requirements, state: State, catalogue, method="astar",
     quality = {}
     for prio in sorted({p for _, p, _ in problem.needs} | {p for _, p, _, _ in problem.kept}):
         quality[prio] = {"needs": 0, "met": 0, "fallback": 0, "unmet": 0}
-    for _, prio, _, _ in problem.kept:
+    for _, prio, need, rid in problem.kept:     # held from before: exact type or a substitute
         quality[prio]["needs"] += 1
-        quality[prio]["met"] += 1
+        quality[prio]["met" if catalogue.get(rid) == need else "fallback"] += 1
     for (_, prio, _), d in zip(problem.needs, decisions):
         q = quality[prio]
         q["needs"] += 1
