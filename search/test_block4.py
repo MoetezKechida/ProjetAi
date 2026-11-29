@@ -9,6 +9,7 @@ from environment import Environment, State
 from interface import apply_event, load_events, load_scenario
 from reasoning import Reasoner
 
+from . import allocate, search
 from .algorithms import UCS, Astar
 from .allocation import AllocationConfig, AllocationProblem, Kind
 from .benchmark import generate
@@ -209,6 +210,72 @@ class TestRealScenario(unittest.TestCase):
         for d in UCS(self.problem()).solve().path():
             if d.resource:
                 world = world.assign(d.patient, d.resource)   # raises if anything is invalid
+
+
+# ----------------------------------------------------------------------------
+# 5. Public API and replanning
+# ----------------------------------------------------------------------------
+class TestAllocateAndReplan(unittest.TestCase):
+    def setUp(self):
+        self.env = Environment()
+        load_scenario(self.env, os.path.join(ROOT, "scenario_example.json"))
+        self.reasoner = Reasoner(self.env)
+        self.env.record_risk("P1", "DL", "Critical", 0.91)
+
+    def apply(self, result):
+        for pid, rid in result.releases:
+            self.env.release(pid, rid)
+        for pid, rid in result.assignments:
+            self.env.assign(pid, rid)
+
+    def test_allocate_gives_icu_to_the_critical_patient(self):
+        result = allocate(self.env, self.reasoner)
+        self.assertTrue(result.feasible)
+        self.assertIn(("P1", "ICU1"), result.assignments)
+        self.assertEqual(result.quality[1], {"needs": 3, "met": 3, "fallback": 0, "unmet": 0})
+
+    def test_ucs_and_astar_agree_through_the_api(self):
+        self.assertEqual(allocate(self.env, self.reasoner, "ucs").cost,
+                         allocate(self.env, self.reasoner, "astar").cost)
+
+    def test_goal_state_matches_the_world_once_applied(self):
+        result = allocate(self.env, self.reasoner)
+        self.apply(result)
+        self.assertEqual(self.env.snapshot(), result.goal_state)
+
+    def test_replanning_right_after_applying_changes_nothing(self):
+        self.apply(allocate(self.env, self.reasoner))
+        again = allocate(self.env, self.reasoner)
+        self.assertEqual((again.assignments, again.releases), ([], []))
+        self.assertEqual(len(again.kept), 4)          # P1 x3 + P2's room
+
+    def test_replanning_after_icu_failure(self):
+        self.apply(allocate(self.env, self.reasoner))
+        for ev in load_events(os.path.join(ROOT, "scenario_dynamic_events.json")):
+            apply_event(self.env, ev)
+        result = allocate(self.env, self.reasoner)
+        kept = {(p, r) for p, _, r in result.kept}
+        self.assertTrue({("P1", "D1"), ("P1", "ECG1")} <= kept)       # not re-assigned
+        self.assertNotIn("D1", [r for _, r in result.assignments])    # never given twice
+        self.assertIn(("P2", "ROOM1"), result.releases)               # P2 no longer needs it
+        self.assertIn(("P3", "ROOM1"), result.assignments)            # ... so P3 gets it
+        self.apply(result)
+        self.assertEqual(self.env.snapshot(), result.goal_state)
+
+    def test_release_can_be_disabled(self):
+        self.apply(allocate(self.env, self.reasoner))
+        for ev in load_events(os.path.join(ROOT, "scenario_dynamic_events.json")):
+            apply_event(self.env, ev)
+        result = allocate(self.env, self.reasoner, cfg=AllocationConfig(release_unneeded=False))
+        self.assertEqual(result.releases, [])
+        self.assertIn(("P3", ("Room", "Examination")), result.unmet)
+
+    def test_infeasible_result(self):
+        result = search({"P1": req(1, ICU)}, world(["P1"], []), {},
+                        cfg=AllocationConfig(allow_skip=False, fallbacks={}))
+        self.assertFalse(result.feasible)
+        self.assertIsNone(result.goal_state)
+        self.assertEqual(result.assignments, [])
 
 
 if __name__ == "__main__":

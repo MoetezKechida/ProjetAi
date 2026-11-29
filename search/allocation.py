@@ -45,6 +45,8 @@ class AllocationConfig:
     # Offer only the first free resource of each type: identical resources are
     # interchangeable as long as the cost does not depend on WHICH one is used.
     symmetry: bool = True
+    # Replanning: a resource a patient holds but no longer needs goes back to the pool
+    release_unneeded: bool = True
 
 
 class AllocationProblem(Problem):
@@ -52,10 +54,40 @@ class AllocationProblem(Problem):
         self.cfg = cfg or AllocationConfig()
         self.start = snapshot
         self.catalogue = catalogue          # {"ICU1": ("Bed", "ICU"), ...}
-        self.needs = []                     # [(pid, priority, need), ...]
+        self.needs = []                     # [(pid, priority, need), ...] still to decide
+        self.kept = []                      # [(pid, priority, need, rid)] already held
+        held = {}                           # pid -> resources the patient holds now
+        for pid, rid in snapshot.assignments:
+            held.setdefault(pid, set()).add(rid)
+
         for pid, req in requirements.items():   # already sorted by the Reasoner
+            mine = held.get(pid, set())
             for need in req["needs"]:
-                self.needs.append((pid, req["priority"], need))
+                rid = self._holding(mine, need)
+                if rid:                     # replanning: keep what the patient already has
+                    mine.discard(rid)
+                    self.kept.append((pid, req["priority"], need, rid))
+                else:
+                    self.needs.append((pid, req["priority"], need))
+
+        # Whatever is still in `held` covers no current need (requirements changed,
+        # or the patient has none any more): give it back to the pool.
+        self.released = []                  # [(pid, rid)]
+        if self.cfg.release_unneeded:
+            for pid in sorted(held):
+                for rid in sorted(held[pid]):
+                    snapshot = snapshot.release(pid, rid)
+                    self.released.append((pid, rid))
+        self.start = snapshot
+
+    def _holding(self, mine, need):
+        """A resource the patient already holds that covers `need`
+        (the exact type first, then its fallback type), or None."""
+        for wanted in (need, self.cfg.fallbacks.get(need)):
+            for rid in sorted(mine):
+                if wanted and self.catalogue.get(rid) == wanted:
+                    return rid
+        return None
 
     def initial_state(self):
         return SearchState(0, self.start)
