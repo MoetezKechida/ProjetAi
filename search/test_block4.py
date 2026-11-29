@@ -2,6 +2,8 @@
 
     python -m unittest search.test_block4 -v
 """
+import contextlib
+import io
 import os
 import unittest
 
@@ -270,12 +272,65 @@ class TestAllocateAndReplan(unittest.TestCase):
         self.assertEqual(result.releases, [])
         self.assertIn(("P3", ("Room", "Examination")), result.unmet)
 
+    def test_kept_fallback_counts_as_fallback(self):
+        self.apply(allocate(self.env, self.reasoner))
+        for ev in load_events(os.path.join(ROOT, "scenario_dynamic_events.json")):
+            apply_event(self.env, ev)
+        self.apply(allocate(self.env, self.reasoner))     # P1 now holds EB1 for its ICU need
+        again = allocate(self.env, self.reasoner)
+        self.assertIn(("P1", ICU, "EB1"), again.kept)
+        self.assertEqual(again.quality[1]["fallback"], 3)
+
     def test_infeasible_result(self):
         result = search({"P1": req(1, ICU)}, world(["P1"], []), {},
                         cfg=AllocationConfig(allow_skip=False, fallbacks={}))
         self.assertFalse(result.feasible)
         self.assertIsNone(result.goal_state)
         self.assertEqual(result.assignments, [])
+
+
+# ----------------------------------------------------------------------------
+# 6. CLI commands (cli.py forwards them to search/cli_commands.py)
+# ----------------------------------------------------------------------------
+class TestCli(unittest.TestCase):
+    def setUp(self):
+        import cli
+        self.cli = cli
+        self.env = Environment()
+        load_scenario(self.env, os.path.join(ROOT, "scenario_example.json"))
+        self.reasoner = Reasoner(self.env)
+
+    def run_cmd(self, line):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.cli.run(self.env, line, self.reasoner)
+        return out.getvalue()
+
+    def test_allocate_then_apply(self):
+        self.run_cmd("risk P1 DL Critical 0.91")
+        self.assertIn("P1 -> ICU1", self.run_cmd("allocate"))
+        self.run_cmd("apply")
+        self.assertIn(("P1", "ICU1"), self.env.snapshot().assignments)
+
+    def test_apply_refuses_an_obsolete_allocation(self):
+        self.run_cmd("allocate")
+        self.run_cmd("down EB1")
+        with self.assertRaisesRegex(ValueError, "changed since"):
+            self.run_cmd("apply")
+
+    def test_hard_mode_and_penalties(self):
+        # forward slashes: cli.py splits lines with shlex, which drops Windows backslashes
+        self.run_cmd("events " + os.path.join(ROOT, "scenario_dynamic_events.json").replace("\\", "/"))
+        self.run_cmd("hard on")
+        self.assertIn("NO FEASIBLE", self.run_cmd("allocate"))
+        self.run_cmd("hard off")
+        self.run_cmd("penalty unmet2 50")
+        self.assertIn("priority 2: 50", self.run_cmd("searchcfg"))
+        with self.assertRaises(ValueError):
+            self.run_cmd("penalty resource -1")
+
+    def test_help_lists_search_commands(self):
+        self.assertIn("Search (Block 4)", self.run_cmd("help"))
 
 
 if __name__ == "__main__":

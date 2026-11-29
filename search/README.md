@@ -7,8 +7,23 @@ should the agent select?
 ```
 python -m search.demo                        # the brief's scenario + replanning
 python -m search.benchmark                   # UCS vs A* on generated scenarios + ablation
-python -m unittest search.test_block4 -v     # 23 tests
+python -m unittest search.test_block4 -v     # 28 tests
+python cli.py scenario_example.json          # interactive: type 'help'
 ```
+
+CLI commands (in `search/cli_commands.py`, forwarded by `cli.py` like the Block 2 ones):
+
+| command | effect |
+|---|---|
+| `allocate [astar\|ucs]` | best allocation for the current requirements |
+| `compare` | UCS vs A\* on the current problem: cost, states expanded, time |
+| `apply` | carry out the last allocation; refused if the environment changed since (re-run `allocate`) |
+| `hard on\|off` | hard constraints vs penalties |
+| `penalty <unmet1\|unmet2\|unmet3\|fallback\|resource> <value>` | change a cost |
+| `searchcfg` | current settings |
+
+Typical session: `risk P1 DL Critical 0.91` → `allocate` → `apply` → `events scenario_dynamic_events.json`
+→ `allocate` (replanning) → `hard on` → `allocate` (no solution) → `hard off` → `compare`.
 
 ## For Blocks 5 and 6: how to use it
 
