@@ -14,8 +14,8 @@ from .allocation import AllocationConfig
 from .api import Allocation, allocate
 
 HELP = """Search (Block 4)
-  allocate [astar|ucs]          best allocation for the current requirements (default A*)
-  compare                       UCS vs A* on the current problem: cost, states expanded, time
+  allocate [astar|ucs|greedy]   best allocation for the current requirements (default A*)
+  compare                       UCS vs A* vs Greedy on the current problem: cost, states, time
   apply                         apply the last allocation (releases, then assignments)
   hard on|off                   hard constraints (every need served, no fallback) or penalties
   penalty <name> <value>        change a cost: unmet1 unmet2 unmet3 fallback resource
@@ -51,8 +51,8 @@ def handle(env, reasoner, cmd: str, args: List[str]) -> bool:
 
     if cmd == "allocate":
         method = (args[0] if args else "astar").lower()
-        if method not in ("astar", "ucs"):
-            raise ValueError("usage: allocate [astar|ucs]")
+        if method not in ("astar", "ucs", "greedy"):
+            raise ValueError("usage: allocate [astar|ucs|greedy]")
         s.last = allocate(env, reasoner, method, s.config())
         s.last_version = env.version
         print(s.last)
@@ -60,7 +60,7 @@ def handle(env, reasoner, cmd: str, args: List[str]) -> bool:
             print("  'apply' to carry it out")
 
     elif cmd == "compare":
-        results = [allocate(env, reasoner, m, s.config()) for m in ("ucs", "astar")]
+        results = [allocate(env, reasoner, m, s.config()) for m in ("ucs", "astar", "greedy")]
         print(f"  {'method':<7}{'cost':>8}{'expanded':>10}{'time':>11}")
         for r in results:
             cost = f"{r.cost:g}" if r.feasible else "none"
