@@ -18,7 +18,7 @@ from model import Patient
 from reasoning import Reasoner
 from reasoning import cli_commands as reasoning_cli
 from search import cli_commands as search_cli
-
+from planning import cli_commands as planning_cli
 HELP = """Commands
   load <file.json>              load a scenario (resources + patients)
   events <file.json>            apply every event of a file, one by one
@@ -78,11 +78,14 @@ def run(env: Environment, line: str, reasoner: Reasoner = None) -> bool:
         pass
     elif reasoner is not None and search_cli.handle(env, reasoner, cmd, args):
         pass
+    elif reasoner is not None and planning_cli.handle(env, reasoner, cmd, args):
+        pass
     elif cmd == "help":
         print(HELP)
         if reasoner is not None:
             print(reasoning_cli.HELP)
             print(search_cli.HELP)
+            print(planning_cli.HELP)
     elif cmd == "load":
         load_scenario(env, args[0]); print(env.describe())
     elif cmd == "events":
