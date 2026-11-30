@@ -1,0 +1,9 @@
+{
+  "events": [
+    { "type": "advance_time", "time": 20 },
+    {
+      "type": "add_resource",
+      "resource": { "id": "ICU2", "kind": "Bed", "subtype": "ICU" }
+    }
+  ]
+}
