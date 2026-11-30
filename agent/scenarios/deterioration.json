@@ -1,0 +1,43 @@
+{
+  "events": [
+    { "type": "advance_time", "time": 1 },
+    {
+      "type": "update_vitals",
+      "patient": "P3",
+      "vitals": {
+        "heart_rate": 108,
+        "systolic": 100,
+        "diastolic": 66,
+        "spo2": 93,
+        "temperature": 38.5,
+        "resp_rate": 22
+      }
+    },
+    { "type": "advance_time", "time": 2 },
+    {
+      "type": "update_vitals",
+      "patient": "P3",
+      "vitals": {
+        "heart_rate": 120,
+        "systolic": 92,
+        "diastolic": 60,
+        "spo2": 90,
+        "temperature": 38.7,
+        "resp_rate": 26
+      }
+    },
+    { "type": "advance_time", "time": 3 },
+    {
+      "type": "update_vitals",
+      "patient": "P3",
+      "vitals": {
+        "heart_rate": 132,
+        "systolic": 85,
+        "diastolic": 55,
+        "spo2": 87,
+        "temperature": 38.9,
+        "resp_rate": 30
+      }
+    }
+  ]
+}
