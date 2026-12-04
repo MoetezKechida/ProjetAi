@@ -70,6 +70,14 @@ def plan_allocation(allocation, initial: FrozenSet[Fact], catalogue, requirement
         return failed("the allocation is not feasible: nothing to plan")
 
     actions, goal, notes = ground(allocation, catalogue, requirements)
+
+    # A patient who gives up the bed/room he was in is no longer there: what depended on that
+    # location (PatientAt, Monitored, Reevaluated) must be planned again at the new one.
+    left = {p for p, r in allocation.releases if catalogue[r][0] in ("Bed", "Room")}
+    initial = frozenset(f for f in initial
+                        if not (f.predicate in ("PatientAt", "Monitored", "Reevaluated")
+                                and f.args[0] in left))
+
     out = find_plan(initial, goal, actions, method)
     if out.steps is None:
         why = "search limit reached" if out.limit_reached else "no sequence of actions reaches the goal"
