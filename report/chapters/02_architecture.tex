@@ -1,0 +1,106 @@
+\chapter{Architecture of the agent}
+\label{ch:architecture}
+
+\section{Overview}
+
+The agent is organised around a single \textbf{environment} (Block 1) that holds the current state of
+the hospital and mirrors it as symbolic facts in a \textbf{knowledge base} (KB). Every other block
+either writes evidence into this KB or reads it to produce a decision. \Cref{fig:architecture} shows
+the flow of information for one decision.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw=accent!70,fill=soft,rounded corners=3pt,align=center,minimum height=1.25cm,
+              minimum width=3.3cm,inner sep=4pt},
+  io/.style={draw=rulegray,fill=white,rounded corners=3pt,align=center,minimum height=1.0cm,
+             minimum width=2.6cm,inner sep=3pt},
+  flow/.style={-{Stealth[length=2.4mm]},thick,color=ink},
+  ev/.style={-{Stealth[length=2mm]},dashed,color=gray},
+  lbl/.style={font=\scriptsize,color=ink,fill=white,inner sep=1.5pt}
+]
+\node[io]  (ui)  at (0,0)    {\textbf{Interfaces}\\JSON, CLI,\\web dashboard};
+\node[box] (env) at (4.4,0)  {\textbf{Block 1}\\Environment + KB\\{\scriptsize patients, resources, events}};
+\node[box] (ml)  at (4.4,-2.6) {\textbf{Block 3}\\Random Forest + GRU\\{\scriptsize risk predictor}};
+\node[box] (rs)  at (9.2,0)  {\textbf{Block 2}\\Reasoner\\{\scriptsize rules, proofs}};
+\node[box] (se)  at (9.2,-2.6) {\textbf{Block 4}\\Search (UCS / A*)\\{\scriptsize allocation}};
+\node[box] (pl)  at (9.2,-5.2) {\textbf{Block 5}\\Planner (STRIPS, A*)\\{\scriptsize ordered actions}};
+\node[box] (ag)  at (4.4,-5.2) {\textbf{Block 6}\\Agent loop\\{\scriptsize perceive, check,}\\{\scriptsize deliberate, act}};
+
+\draw[flow] (ui) -- node[lbl,above=2pt]{events} (env);
+\draw[flow] (env) -- node[lbl,above=2pt]{facts} (rs);
+\draw[flow] ([xshift=-6mm]env.south) -- node[lbl,left=2pt]{vitals history} ([xshift=-6mm]ml.north);
+\draw[flow] ([xshift=6mm]ml.north) -- node[lbl,right=2pt,align=left]{\pred{ML\_Risk},\\\pred{DL\_Risk}} ([xshift=6mm]env.south);
+\draw[flow] (rs) -- node[lbl,right=2pt]{requirements} (se);
+\draw[flow] (se) -- node[lbl,right=2pt]{allocation} (pl);
+\draw[flow] (pl) -- node[lbl,below=2pt]{plan} (ag);
+\draw[flow] (ag.west) -| node[lbl,pos=0.25,below=2pt]{actions: assign, release, ...} (ui.south);
+\draw[ev] ([yshift=-0.35cm]env.east) -- ++(0.6,0) |- ([yshift=0.3cm]ag.east);
+\end{tikzpicture}
+\caption{Information flow for one decision. Solid arrows: data passed between blocks; dashed arrow:
+events emitted by the environment that make the agent reconsider its plan.}
+\label{fig:architecture}
+\end{figure}
+
+The design follows three principles.
+\begin{enumerate}
+  \item \textbf{One source of truth.} Only the environment changes the world. The KB is a projection
+        of it: every change to a patient or a resource rewrites the corresponding facts, and every
+        fact carries its source (\code{env}, \code{ML}, \code{DL} or \code{derived}).
+  \item \textbf{Event-driven.} Every change emits an \code{Event} (version, time, kind, subject).
+        The risk predictor and the reasoner subscribe to these events, so learned evidence and
+        logical conclusions are always up to date without the other blocks having to call them.
+  \item \textbf{Narrow contracts.} Each block exposes one small interface (\cref{tab:contracts}).
+        A block never reaches into the internals of another, which allowed six people to work in
+        parallel on separate branches and merge without conflicts.
+\end{enumerate}
+
+\section{Contracts between the blocks}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{4.4cm}X@{}}
+\toprule
+\textbf{From $\rightarrow$ to} & \textbf{Interface} & \textbf{Content}\\
+\midrule
+1 $\rightarrow$ all & \code{env.kb}, \code{env.subscribe(cb)} & ground facts such as \pred{HeartRate(P1,132)}; events such as \code{vitals\_updated(P1)}\\
+1 $\rightarrow$ 4, 5 & \code{env.snapshot()} & immutable, hashable \code{State}: waiting and treated patients, free resources, (patient, resource) assignments\\
+3 $\rightarrow$ 1, 2 & \code{env.record\_risk(p, src, level, prob)} & \pred{ML\_Risk(P1,High,0.87)}, \pred{DL\_Risk(P1,Critical,0.91)}\\
+2 $\rightarrow$ 4 & \code{reasoner.requirements()} & per patient: priority (1 critical, 2 high, 3 other), list of needs \code{(kind, subtype)}, urgent evaluation flag\\
+4 $\rightarrow$ 5 & \code{allocate(env, reasoner)} & \code{Allocation}: releases, new assignments, fallbacks, unmet needs, kept resources, cost, target \code{goal\_state}\\
+5 $\rightarrow$ 6 & \code{make\_plan(...)}, \code{Executor} & ordered STRIPS actions, goal facts, notes; step-by-step execution that refuses an obsolete step\\
+6 $\rightarrow$ user & \code{Cycle.to\_text()}, \code{to\_dict()} & the trace of a decision: events, evidence, inferences, requirements, proofs, allocation, plan\\
+\bottomrule
+\end{tabularx}
+\caption{The interfaces between the blocks.}
+\label{tab:contracts}
+\end{table}
+
+\section{Code organisation}
+
+The project is pure Python. Blocks 1, 2, 4, 5 and 6 use only the standard library; Block 3 uses
+NumPy, pandas, scikit-learn and PyTorch, and the web dashboard uses Streamlit. Every block has its
+own package, README, demonstration script and unit tests (\cref{tab:code}); all commands are run from
+the repository root.
+
+\begin{table}[ht]
+\centering\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}clll r@{}}
+\toprule
+\textbf{Block} & \textbf{Package} & \textbf{Demonstration} & \textbf{Tests} & \textbf{\#}\\
+\midrule
+1 & root (\code{environment.py}, \code{kb.py}, \dots) & \code{python demo.py} & \code{test\_block1} & 13\\
+2 & \code{reasoning/} & \code{python -m reasoning.demo\_block2} & \code{reasoning.test\_block2} & 39\\
+3 & \code{learning/} & \code{python -m learning.demo\_block3} & \code{learning.test\_block3} & 15\\
+4 & \code{search/} & \code{python -m search.demo} & \code{search.test\_block4} & 29\\
+5 & \code{planning/} & \code{python -m planning.demo} & \code{planning.test\_block5} & 17\\
+6 & \code{agent/}, \code{app.py} & \code{python -m agent.demo\_block6} & \code{agent.test\_block6} & 14\\
+\midrule
+ & & & \textbf{total} & \textbf{127}\\
+\bottomrule
+\end{tabular}}
+\caption{Packages, demonstrations and unit tests (\code{python -m unittest discover} runs them all).}
+\label{tab:code}
+\end{table}

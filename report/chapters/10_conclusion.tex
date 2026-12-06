@@ -1,0 +1,58 @@
+\chapter{Conclusion and future work}
+\label{ch:conclusion}
+
+\section{What the agent does}
+
+We built an agent that, from structured information about patients and resources, \emph{knows} its
+environment as symbolic facts (Block 1), \emph{learns} a risk level from the vital signs and their
+evolution with models trained on 40{,}336 real ICU patients (Block 3), \emph{concludes} with rules,
+unification and resolution what each patient needs and why (Block 2), \emph{selects} the least harmful
+allocation of scarce resources with UCS and A* (Block 4), \emph{plans} an ordered and verified sequence
+of actions with STRIPS and A* (Block 5), and \emph{adapts} its decision when patients arrive or
+deteriorate and when resources fail or appear (Block 6). Every decision can be explained, down to the
+rule and the learned evidence that caused it, in the command line and in the web dashboard.
+
+\section{Lessons learned}
+
+\begin{itemize}
+  \item \textbf{Symbolic and learned knowledge complement each other.} The rules alone keep P1 in an
+        emergency bed; the GRU, which sees the deterioration, sends P1 to the ICU. Conversely, the rules
+        make the learned evidence usable: a probability becomes a decision only through an explicit,
+        auditable threshold.
+  \item \textbf{A good formulation matters more than a good algorithm.} In Block 4, detecting equivalent
+        states and interchangeable resources divided the search by 250, while the heuristic saved at most
+        a third of the states. Relaxing the hard constraints into penalties was necessary for the agent to
+        always answer.
+  \item \textbf{Narrow contracts made parallel work possible.} Six people developed six blocks on separate
+        branches; the event-driven environment and a few small interfaces (\cref{tab:contracts}) let the
+        blocks be merged without rewriting each other.
+\end{itemize}
+
+\section{Limits}
+
+\begin{itemize}
+  \item \textbf{Time is not modelled.} \code{MinimizeWaitingTime} is declared but neither Search nor
+        Planning has durations; a patient who has waited long is not favoured.
+  \item \textbf{The learned probabilities are not calibrated}, while the rules use fixed thresholds; the
+        \emph{Critical} recall stays low (about 20\,\%), and the training population (ICU patients,
+        without symptoms) differs from an emergency department.
+  \item \textbf{Needs are decided independently}: a patient can receive a bed without a doctor, and an
+        unmet need is reported, not re-negotiated later.
+  \item \textbf{Truth maintenance recomputes everything}, which is simple and correct but would not scale
+        to a large hospital; resolution covers only the Horn part of the rule base.
+  \item The agent is a \textbf{simulation for teaching}: the thresholds and costs are illustrative, not
+        clinical.
+\end{itemize}
+
+\section{Future work}
+
+\begin{itemize}
+  \item Add durations to the actions and the waiting time of each patient to the search cost, so that
+        \code{MinimizeWaitingTime} becomes a real objective.
+  \item Calibrate the models (Platt scaling or isotonic regression) and combine ML and DL evidence
+        probabilistically instead of by thresholds.
+  \item An ``all or nothing per patient'' penalty in Search, and nurse requirements in the rules.
+  \item Incremental truth maintenance, and a heap-based frontier for much larger hospitals.
+  \item A natural-language front end that produces the same structured events as the JSON files and the
+        forms of the dashboard.
+\end{itemize}

@@ -1,0 +1,207 @@
+\chapter{Block 4 -- Search and intelligent resource allocation}
+\label{ch:search}
+
+\begin{keypoint}
+\textbf{Question:} given the current knowledge, the patient priorities, the constraints and the
+available resources, which resource allocation should the agent select?
+\end{keypoint}
+
+The Reasoner states \emph{what} each patient needs; several patients may need the same scarce resource.
+Block 4 formulates the allocation as a state-space search problem and solves it with Uniform Cost
+Search and A*. It answers \emph{which} configuration to reach; the order of the actions is the job of
+Planning (\cref{ch:planning}).
+
+\section{Formulation}
+
+The requirements are flattened into an ordered list of \textbf{needs}
+$(\text{patient}, \text{priority}, (\text{kind}, \text{subtype}))$, sorted by priority then patient, and
+the search decides them one at a time (\cref{tab:formulation}).
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+\textbf{Element} & \textbf{Definition}\\
+\midrule
+State & $s=(i,\ \textit{world})$: $i$ is the index of the next need to decide, \textit{world} the Block 1
+\code{State} (who waits, what is free, who holds what). $i$ is needed because leaving a need unmet
+does not change the world.\\
+Initial state & $(0,\ \code{env.snapshot()})$, after releasing the resources that no patient needs any more\\
+Actions for need $i$ & \code{Assign(p, r)}: $r$ free and of the needed type;
+\code{Fallback(p, r)}: $r$ free and of an allowed substitute type (emergency bed for an ICU need,
+general doctor for a cardiologist); \code{Unmet(p, need)}: leave the need unsatisfied\\
+Transition & $(i, w) \rightarrow (i+1,\ w.\code{assign}(p, r))$, or $(i+1, w)$ for \code{Unmet}.
+\code{State.assign} refuses a busy resource, so \textbf{no resource can be given twice}\\
+Goal test & $i = $ number of needs: every need has been decided\\
+Step cost & \code{Assign}: 1 $\cdot$ \code{Fallback}: $1+40$ $\cdot$ \code{Unmet}: 100 / 30 / 5 for priority 1 / 2 / 3\\
+\bottomrule
+\end{tabularx}
+\caption{The allocation problem as a state-space search problem.}
+\label{tab:formulation}
+\end{table}
+
+\section{Hard versus soft constraints}
+\label{sec:search-hard-soft}
+
+The statement suggests a goal test in which every critical patient has the necessary resources. We
+implemented this \emph{hard} version (no \code{Unmet}, no \code{Fallback}) and kept it as an option.
+On the dynamic scenario (the ICU bed fails and a second critical patient arrives) it has \textbf{no
+solution}: there is no way to give an ICU bed and a cardiologist to two patients with zero ICU beds
+and one cardiologist. An emergency department cannot answer ``no solution''. We therefore turned the
+requirements into \textbf{soft constraints with penalties}, so that the search always returns the
+\emph{least harmful} allocation; the conflict-freedom constraint (\code{AvoidConflicts}) stays hard.
+
+The penalties encode the objectives of Block 1:
+\begin{itemize}
+  \item \textbf{Unmet penalties follow the priority} (100, 30, 5). Leaving a critical need unmet costs
+        more than any lower-priority loss that a single resource could avoid, so scarce resources go
+        to the most critical patients first (\code{PrioritizeCritical}).
+  \item \textbf{A fallback (41) is cheaper than leaving a critical need unmet (100)} but more
+        expensive than leaving a priority-2 or 3 need unmet (30, 5): a critical patient in an emergency
+        bed is better than no bed, but a substitute is not taken from the pool for a less urgent case.
+  \item \textbf{Each resource costs 1}: among equally good allocations, the one that uses fewer
+        resources wins (\code{EfficientResourceUse}).
+\end{itemize}
+All the numbers live in a configuration object and can be changed without touching the algorithms;
+the CLI command \code{hard on|off} switches between the two formulations live.
+
+\section{Algorithms}
+
+The algorithms are written once, against an abstract \code{Problem} (initial state, actions, result,
+step cost, goal test, heuristic); they know nothing about hospitals and are also tested on a small
+weighted graph.
+\begin{itemize}
+  \item \textbf{Uniform Cost Search} expands the frontier node with the lowest path cost $g(n)$. The
+        goal test is done when a node is \emph{removed} from the frontier, so the first goal found is
+        the cheapest.
+  \item \textbf{A*}~\cite{astar} uses $f(n)=g(n)+h(n)$; in the code it only overrides the priority of UCS.
+  \item \textbf{Greedy best-first} uses $h(n)$ only. It is not optimal and serves as a baseline to show
+        why A* needs $g$.
+  \item \textbf{Graph search}: a closed set avoids expanding two equivalent states. Two states are
+        equivalent when their \emph{key} is equal; here $\textit{key}=(i,\ \text{free resources})$,
+        because the future choices and costs depend only on the next need and on what is still free,
+        not on who holds the resources already taken.
+  \item \textbf{Symmetry pruning}: identical resources (two ICU beds) are interchangeable, so only the
+        first free resource of each type is offered. This is valid because the cost does not depend on
+        \emph{which} of two identical resources is used.
+\end{itemize}
+
+\paragraph{Heuristic.} $h(s)$ is the sum, over the needs still to decide, of the cheapest option for each
+need \emph{given what is free now}: 1 if a matching resource is free, otherwise 41 if a substitute is
+free, otherwise the unmet penalty.
+\begin{itemize}
+  \item \emph{Admissible}: during the search resources are only taken, never freed, so a need can only
+        become more expensive than it looks now. Two needs may count the same free resource; this makes
+        $h$ more optimistic, never pessimistic.
+  \item \emph{Consistent}: deciding need $i$ costs at least its cheapest option and the other needs can
+        only become more expensive, so $h(s)\le c(s,s')+h(s')$. Consistency is what keeps A* optimal
+        with a closed set.
+\end{itemize}
+
+\section{Result on the running example}
+
+With P1 critical, the search gives the ICU bed, the cardiologist and the ECG to P1 and the examination
+room to P2; P3 waits (cost 9). After the dynamic events (ICU1 fails, P4 arrives critical, P2
+deteriorates), the replanning call keeps what is still useful and returns:
+\begin{lstlisting}
+Allocation (astar): cost 284, 7 states expanded
+  release   P2 -> ROOM1  (no longer needed)
+  kept      P1 Doctor:Cardiology -> D1
+  kept      P1 Equipment:ECG -> ECG1
+  fallback  P1 -> EB1
+  fallback  P4 -> EB2
+  fallback  P4 -> D2
+  assign    P3 -> ROOM1
+  unmet     P4 Equipment:ECG
+  unmet     P2 Bed:Emergency
+  unmet     P2 Doctor:General
+\end{lstlisting}
+The two critical patients get an emergency bed each; P4 gets the general doctor because the
+cardiologist is already with P1; the room released by P2, whose needs changed, goes to P3. The
+\code{Allocation} also contains the target \code{goal\_state}, which Planning must reach, and quality
+indicators per priority.
+
+\section{Experimental comparison}
+
+The benchmark (\code{python -m search.benchmark}) generates hospitals of 12 resources (2 ICU beds,
+1 cardiologist, 2 general doctors, 2 ECGs, 3 emergency beds, 2 rooms) and 4 to 30 random patients,
+5 scenarios per size (40 in total), and compares the three strategies on the number of states
+expanded, time, cost and allocation quality (\cref{fig:search-bench,tab:search-bench}). The raw data
+are saved in \code{search/reports/}.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/search_benchmark.png}
+\caption{UCS, A* and Greedy best-first on generated scenarios (mean over 5 scenarios per size).}
+\label{fig:search-bench}
+\end{figure}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}r l r r c r@{}}
+\toprule
+\textbf{Patients} & \textbf{Method} & \textbf{States expanded} & \textbf{Time} & \textbf{Optimal} & \textbf{Cost above optimum}\\
+\midrule
+8 & UCS & 223 & 11 ms & 5/5 & 0\,\%\\
+8 & A* & 141 & 12 ms & 5/5 & 0\,\%\\
+8 & Greedy & 15 & 0.7 ms & 3/5 & +2.8\,\%\\
+\midrule
+16 & UCS & 1{,}631 & 119 ms & 5/5 & 0\,\%\\
+16 & A* & 1{,}285 & 231 ms & 5/5 & 0\,\%\\
+16 & Greedy & 30 & 2.4 ms & 1/5 & +3.6\,\%\\
+\midrule
+30 & UCS & 5{,}455 & 366 ms & 5/5 & 0\,\%\\
+30 & A* & 4{,}525 & 1{,}297 ms & 5/5 & 0\,\%\\
+30 & Greedy & 56 & 7 ms & 1/5 & +2.0\,\%\\
+\bottomrule
+\end{tabular}
+\caption{UCS vs A* vs Greedy best-first (means over 5 scenarios; times depend on the machine).}
+\label{tab:search-bench}
+\end{table}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}c c r r@{}}
+\toprule
+\textbf{Graph search} & \textbf{Symmetry pruning} & \textbf{States expanded} & \textbf{Time}\\
+\midrule
+no & no & 17{,}044 & $\approx$ 10 s\\
+no & yes & 1{,}103 & $\approx$ 50 ms\\
+yes & no & 184 & $\approx$ 3 ms\\
+yes & yes & \textbf{68} & \textbf{$<$ 1 ms}\\
+\bottomrule
+\end{tabular}
+\caption{Ablation on one scenario with 8 patients (13 needs), UCS. All four variants return the same
+optimal cost.}
+\label{tab:ablation}
+\end{table}
+
+\paragraph{Discussion.}
+\begin{itemize}
+  \item \textbf{The formulation matters more than the heuristic.} Detecting equivalent states and
+        interchangeable resources divides the search by 250 at 8 patients (\cref{tab:ablation}); the
+        heuristic alone saves 17 to 37\,\% of the states.
+  \item \textbf{A* always expands fewer states than UCS but is slower in time here}: computing $h$
+        costs $O(\text{remaining needs})$ per state, and $h$ ignores the competition between patients for
+        the same resource, so it guides poorly when most of the cost comes from unavoidable unmet
+        penalties. A stronger heuristic that counts each free resource only once gained almost nothing.
+  \item \textbf{Greedy shows why A* needs $g$.} It expands about one state per need but returns a worse
+        allocation in 23 of the 40 scenarios. In a typical case (three critical patients, one
+        cardiologist), it gives the first patient the general doctor as a fallback to keep the
+        cardiologist free for later, without counting the +41 it pays; it ends with two critical needs
+        unmet (cost 289) where UCS and A* leave one critical and one priority-2 need unmet (cost 259).
+\end{itemize}
+
+\section{Replanning and interface}
+
+\code{allocate(env, reasoner)} is the single entry point used by Planning and by the agent. Called again
+after a change, it keeps the resources a patient already holds and still needs, releases those that
+are no longer needed, and searches only the remaining needs. In the CLI, \code{allocate},
+\code{compare}, \code{apply}, \code{hard on|off} and \code{penalty} expose the block; \code{apply}
+refuses an allocation computed before the last change of the environment.
+
+\section{Limits}
+Waiting time is not modelled (the state has no notion of duration). Needs are decided independently,
+so a patient can receive a bed without a doctor; an ``all or nothing per patient'' penalty could be
+added. Ties between patients of the same priority go to the first in the Reasoner's order. The
+frontier is a list; a binary heap would be the next step for much larger hospitals.

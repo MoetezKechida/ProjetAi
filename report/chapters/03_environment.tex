@@ -1,0 +1,124 @@
+\chapter{Block 1 -- Environment and knowledge representation}
+\label{ch:environment}
+
+\begin{keypoint}
+\textbf{Question:} what does the agent know about its environment, and how is this environment
+represented computationally?
+\end{keypoint}
+
+\section{Entities}
+
+The world contains two kinds of entities, implemented as validated data classes in \code{model.py}.
+\begin{itemize}
+  \item A \textbf{patient} has an identifier, an age, a set of symptoms, a status
+        (\emph{Waiting}, \emph{UnderTreatment}, \emph{Discharged}), the resources it holds, and a
+        \emph{history} of vital-sign measurements (heart rate, systolic and diastolic pressure,
+        SpO\textsubscript{2}, temperature, respiratory rate). Keeping the whole history, and not only
+        the last values, is what allows the deep-learning model of Block 3 to see a deterioration.
+  \item A \textbf{resource} has an identifier, a kind (\emph{Doctor}, \emph{Nurse}, \emph{Bed},
+        \emph{Room}, \emph{Equipment}), a subtype (\emph{Cardiology}, \emph{ICU}, \emph{ECG}, \dots), a
+        flag saying whether it is physically usable, and the patient it is assigned to, if any.
+\end{itemize}
+Values are checked on entry (an SpO\textsubscript{2} of 150 is rejected), free-text symptoms are
+normalised into symbols (\emph{chest pain} $\rightarrow$ \pred{ChestPain}), and a numeric systolic
+pressure is categorised (below 90 \emph{Low}, from 140 \emph{High}) unless an explicit category is
+given.
+
+\section{Knowledge base and predicates}
+
+The knowledge base (\code{kb.py}) stores \textbf{ground facts} \pred{Pred(a,b,\dots)}, each tagged with
+its source, and answers pattern queries with variables (\pred{HasSymptom(?p,ChestPain)}). The
+environment rewrites the facts of a patient or a resource after every change, so the KB is always a
+faithful projection of the world. The predicates form the contract with the other blocks:
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+\textbf{About} & \textbf{Predicates}\\
+\midrule
+Patients & \pred{Patient(P)}, \pred{Age(P,n)}, \pred{HeartRate}, \pred{SystolicBP}, \pred{DiastolicBP},
+\pred{OxygenSaturation}, \pred{Temperature}, \pred{RespiratoryRate},
+\pred{LowBloodPressure(P)} / \pred{NormalBloodPressure(P)} / \pred{HighBloodPressure(P)},
+\pred{HasSymptom(P,S)}, \pred{PatientWaiting(P)}, \pred{PatientUnderTreatment(P)}, \pred{PatientDischarged(P)}\\
+Resources & \pred{Doctor(R)}, \pred{Nurse(R)}, \pred{Bed(R)}, \pred{Room(R)}, \pred{Equipment(R)},
+\pred{Specialty(R,x)}, \pred{Type(R,x)}, \pred{Available(R)} / \pred{NotAvailable(R)}\\
+Assignments & \pred{DoctorAssigned(P,R)}, \pred{BedAssigned(P,R)}, \pred{NurseAssigned}, \pred{RoomAssigned}, \pred{EquipmentAssigned}\\
+Learned evidence & \pred{ML\_Risk(P,Level,Prob)}, \pred{DL\_Risk(P,Level,Prob)}\\
+\bottomrule
+\end{tabularx}
+\caption{Predicates produced by the environment.}
+\label{tab:predicates}
+\end{table}
+
+For example, patient P1 of the statement becomes \pred{Patient(P1)}, \pred{Age(P1,72)},
+\pred{HeartRate(P1,132)}, \pred{LowBloodPressure(P1)}, \pred{OxygenSaturation(P1,87)},
+\pred{Temperature(P1,39)}, \pred{HasSymptom(P1,ChestPain)}, \pred{HasSymptom(P1,ShortnessOfBreath)},
+\pred{PatientWaiting(P1)}, and the ICU bed becomes \pred{Bed(ICU1)}, \pred{Type(ICU1,ICU)},
+\pred{Available(ICU1)}.
+
+Two modelling decisions matter for the other blocks. First, a resource is \pred{Available} only if
+it is usable \emph{and} not assigned; otherwise the KB states \pred{NotAvailable} explicitly (closed
+world for availability). Second, when the data of a patient changes (new vitals or symptoms), the
+environment deletes the stale \pred{ML\_Risk} and \pred{DL\_Risk} facts of that patient: a prediction
+made on old measurements must not survive them.
+
+\section{State and events}
+
+Search and planning need to try hypothetical changes without touching the real world. The environment
+therefore offers an \textbf{immutable snapshot}:
+\begin{itemize}
+  \item \code{State} = (waiting patients, patients under treatment, free resources, set of
+        (patient, resource) assignments), all frozen sets, hence hashable;
+  \item \code{State.assign(p, r)}, \code{release(p, r)} and \code{start\_treatment(p)} return a
+        \emph{new} state and refuse an invalid transition (a busy resource, an inactive patient).
+\end{itemize}
+In the example, the initial state has three waiting patients and eight free resources; after
+\code{assign(P1, D1)} the doctor is no longer free and the pair (P1, D1) is in the assignments.
+
+The real environment emits an \code{Event} for every change: \code{patient\_arrived},
+\code{vitals\_updated}, \code{symptom\_changed}, \code{resource\_added},
+\code{resource\_unavailable}, \code{resource\_restored}, \code{assignment\_broken}, \code{assigned},
+\code{released}, \code{treatment\_started}, \code{patient\_discharged}, \code{risk\_recorded} and
+\code{evidence\_invalidated}. Each event increments a version counter. When a resource becomes
+unavailable while assigned (the ICU bed breaks down with P1 in it), the assignment is broken and an
+\code{assignment\_broken} event tells the agent that its plan may be obsolete.
+
+\section{Objectives of the agent}
+
+The objectives are stated declaratively in \code{objectives.py} and consumed by Search and Planning:
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}l l X@{}}
+\toprule
+\textbf{Objective} & \textbf{Kind} & \textbf{Meaning and where it is used}\\
+\midrule
+SatisfyRequirements & hard$^\ast$ & every patient receives the resources its requirements demand (Block 4)\\
+AvoidConflicts & hard & no resource is assigned to two patients at once (Blocks 4 and 5)\\
+PrioritizeCritical & soft & critical patients are served first (Block 4 cost)\\
+MinimizeWaitingTime & soft & reduce waiting, weighted by urgency (not modelled, see \cref{ch:conclusion})\\
+EfficientResourceUse & soft & do not waste scarce resources (Block 4 cost)\\
+\bottomrule
+\end{tabularx}
+\caption{Objectives of the agent. $^\ast$Block 4 shows that this objective must be relaxed into
+penalties when resources are scarce (\cref{sec:search-hard-soft}).}
+\label{tab:objectives}
+\end{table}
+
+\section{Structured interface}
+
+As the project does not use a language model, information enters through structured inputs that are
+validated and converted into the internal representation:
+\begin{itemize}
+  \item \textbf{JSON files}: a scenario (resources and patients, with an optional vitals history)
+        and event files (\code{add\_patient}, \code{update\_vitals}, \code{add\_symptom},
+        \code{remove\_symptom}, \code{add\_resource}, \code{set\_available}, \code{discharge},
+        \code{start\_treatment}, \code{advance\_time}); a scenario can also be exported back to JSON;
+  \item an \textbf{interactive command line} (\code{cli.py}) with a guided form to add a patient,
+        commands to add measurements, take a resource down or inspect the KB; Blocks 2, 4 and 5 add
+        their own commands to it (\code{why}, \code{ask}, \code{allocate}, \code{plan}, \dots);
+  \item a \textbf{web dashboard} built in Block 6 (\cref{sec:dashboard}).
+\end{itemize}
+Whatever the channel, the effect is the same: the information becomes entities, the entities become
+facts, and an event informs the rest of the agent.

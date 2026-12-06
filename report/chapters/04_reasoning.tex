@@ -1,0 +1,163 @@
+\chapter{Block 2 -- Logical reasoning, deduction, unification and resolution}
+\label{ch:reasoning}
+
+\begin{keypoint}
+\textbf{Question:} what can the agent logically conclude from the knowledge currently available to it?
+\end{keypoint}
+
+Storing facts is not enough: the agent must \emph{derive} that a patient is at risk, that it needs an
+ICU bed, and with which priority. Block 2 provides a rule language, a forward-chaining engine for
+deduction, a unification algorithm, a resolution prover for formal queries, and a \code{Reasoner}
+that keeps the conclusions consistent with a changing world.
+
+\section{Rule language and rule base}
+
+Rules are written in a small text language, in the file \code{rules\_hospital.txt}, so they can be
+edited without touching the code:
+\begin{lstlisting}[style=plain]
+R1: HasSymptom(?x,ChestPain) & LowBloodPressure(?x)  => HighRisk(?x)
+Q2: Active(?x) & CriticalRisk(?x)                    => RequiresICU(?x)
+Q6: Active(?x) & HighRisk(?x) & not CriticalRisk(?x) => RequiresEmergencyBed(?x)
+\end{lstlisting}
+Variables start with \code{?}, \code{not} is negation as failure, and builtins (\code{Less},
+\code{GreaterEq}, \dots) compare numbers. The base contains \textbf{33 rules in four layers}
+(\cref{tab:rules}); the thresholds are educational, not medical.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}l c X@{}}
+\toprule
+\textbf{Layer} & \textbf{Rules} & \textbf{Content}\\
+\midrule
+Clinical signs & S1--S8 & \pred{Hypoxemia} (SpO\textsubscript{2} $<90$), \pred{SevereHypoxemia} ($\le85$),
+\pred{Tachycardia} (HR $>100$), \pred{Fever} ($\ge38$), \pred{Tachypnea} (RR $\ge22$), \pred{Elderly} (age $\ge65$), \pred{Active}\\
+Risk & R1--R9 & R1 chest pain + low pressure (statement), R2 hypoxemia + dyspnea, R3 sepsis-like pattern
+(fever, tachycardia, tachypnea) $\Rightarrow$ \pred{HighRisk}; R4 shock pattern $\Rightarrow$ \pred{CriticalRisk}; R5--R8 learned evidence
+with a confidence threshold, e.g.\ R7 \pred{DL\_Risk(?x,Critical,?p)} $\wedge$ $p\ge0.8$ $\Rightarrow$ \pred{CriticalRisk(?x)}
+(statement); R9 \pred{CriticalRisk} $\Rightarrow$ \pred{HighRisk}\\
+Requirements & Q1--Q8 & urgent evaluation (statement), ICU (statement), specialist, ECG, emergency bed
+(\code{not CriticalRisk}), examination room (\code{not HighRisk}), \pred{CandidateDoctor} (two-variable join)\\
+Bridge & B1--B5, PR1--PR3 & generic \pred{RequiresResource(P,Kind,Subtype)} and \pred{Priority(P,n)}, the input of Search\\
+\bottomrule
+\end{tabularx}
+\caption{The four layers of the rule base.}
+\label{tab:rules}
+\end{table}
+
+The statement writes \pred{ChestPain(x)}, while Block 1 produces \pred{HasSymptom(x,ChestPain)}. We
+kept Block 1's convention: the constant sits inside an argument and is matched by unification, which
+keeps the vocabulary of symptoms open.
+
+\section{Unification}
+
+Unification (\code{unify.py}) follows Robinson's algorithm as presented by Russell and
+Norvig~\cite{robinson,aima}: variables may appear on \emph{both} sides, bindings are chained
+(triangular substitution), and the \textbf{occurs check} rejects $x = f(x)$. For example,
+\pred{RequiresSpecialist(?x,Cardiology)} and \pred{RequiresSpecialist(P1,Cardiology)} unify with
+$\{x/\mathrm{P1}\}$, \pred{Assigned(?p,?p)} and \pred{Assigned(P1,D1)} do not unify, and
+\pred{DL\_Risk(?x,Critical,?p)} does not unify with \pred{DL\_Risk(P1,High,0.87)}. The algorithm is
+used by forward chaining (matching rule bodies against facts), by resolution (matching literals
+of two clauses) and directly from the CLI (\code{unify} shows a step-by-step trace).
+
+\section{Deduction by forward chaining}
+
+The engine (\code{forward.py}) applies Generalised Modus Ponens until a fixpoint: the body literals of
+each rule are matched left to right with \code{unify}, and every new instance of the head is added
+with its \textbf{justification} (rule, premises, substitution). Rules are checked for safety when they
+are loaded (every head variable must appear in a positive body literal), and their bodies are
+reordered so that builtins and negated literals come after the literals that bind their variables.
+
+\paragraph{Negation as failure and stratification.} \code{not P} means ``P cannot be derived''. This is
+only sound if every \pred{P} fact is derived \emph{before} a rule that uses \code{not P} runs. The
+engine builds the dependency graph between predicates, assigns \emph{strata} (a negative edge raises
+the stratum) and rejects any cycle through negation~\cite{apt}. One of our first rules,
+\code{HighRisk \& not RequiresSpecialist(?x,Cardiology) => RequiresSpecialist(?x,General)}, was rejected
+for this reason (the predicate depends negatively on itself) and rewritten to negate the base fact
+\pred{HasSymptom(?x,ChestPain)} instead (rule Q4).
+
+The inference trace on the running example, before any learned evidence, shows the two strata:
+\begin{lstlisting}
+--- stratum 0 ---
+pass 1: [S1] OxygenSaturation(P1,87), Less(87,90)=true {?s/87, ?x/P1} => Hypoxemia(P1)
+pass 1: [R1] HasSymptom(P1,ChestPain), LowBloodPressure(P1) {?x/P1} => HighRisk(P1)
+pass 1: [Q1] Active(P1), HighRisk(P1) {?x/P1} => RequiresUrgentEvaluation(P1)
+...
+--- stratum 1 ---
+pass 1: [Q6] Active(P1), HighRisk(P1), not CriticalRisk(P1) {?x/P1} => RequiresEmergencyBed(P1)
+pass 1: [Q7] Active(P2), not HighRisk(P2) {?x/P2} => RequiresExamRoom(P2)
+pass 1: [PR2] Active(P1), HighRisk(P1), not CriticalRisk(P1) {?x/P1} => Priority(P1,2)
+pass 2: nothing new -> fixpoint
+\end{lstlisting}
+The justifications give a proof tree for any conclusion (\code{why}):
+\begin{lstlisting}
+RequiresResource(P1,Doctor,Cardiology)  [B3] {?s/Cardiology, ?x/P1}
+`- RequiresSpecialist(P1,Cardiology)  [Q3] {?x/P1}
+   |- Active(P1)  [S7] {?x/P1}
+   |  `- PatientWaiting(P1)  [env]
+   |- HighRisk(P1)  [R1] {?x/P1}
+   |  |- HasSymptom(P1,ChestPain)  [env]
+   |  `- LowBloodPressure(P1)  [env]
+   `- HasSymptom(P1,ChestPain)  [env]
+\end{lstlisting}
+
+\section{Truth maintenance}
+
+Forward chaining only adds facts, but the world changes: a new measurement deletes the old
+predictions, a resource becomes busy. On every environment event the \code{Reasoner} retracts all
+\code{derived} facts and recomputes them from the base facts (\code{env}, \code{ML}, \code{DL}). This
+is simple and always correct, and takes about a millisecond on our knowledge base. It also records,
+for every event, which conclusions were added and removed, which the agent shows in its trace.
+
+\section{Resolution}
+
+To answer a query such as \pred{RequiresICU(P1)?} formally, the prover (\code{resolution.py}) uses
+\textbf{refutation}: it adds the negated query $\{\neg \pred{RequiresICU(P1)}\}$ to the clauses and
+tries to derive the empty clause.
+\begin{itemize}
+  \item \emph{Clauses}: the base facts only (never derived facts, which would make proofs trivial) and
+        the 28 Horn rules. The 5 rules with \code{not} are excluded: negation as failure is not
+        classical negation and has no sound clausal form; their conclusions come from forward chaining.
+  \item \emph{Strategy}: linear input resolution with set of support (SLD resolution~\cite{kowalski}):
+        the newest clause is always resolved with a fact or a rule, on its leftmost negative literal.
+        This strategy is complete for Horn clauses.
+  \item Rules are standardised apart at each use (\code{?x\_7}), duplicate literals are merged, ground
+        builtins are evaluated, and queries with variables return their answers through an
+        \pred{Answer(?x)} literal (answer extraction).
+\end{itemize}
+With the prediction \pred{DL\_Risk(P1,Critical,0.91)} in the KB, the proof is:
+\begin{lstlisting}
+Query: RequiresICU(P1)?   Negated goal (set of support): {~RequiresICU(P1)}
+Input clauses: 58 base facts + 28 Horn rules (5 rules with 'not' excluded)
+ 1. {~RequiresICU(P1)}  with [Q2] {~Active(?x_1) | ~CriticalRisk(?x_1) | RequiresICU(?x_1)}
+    theta = {?x_1/P1}  => {~Active(P1) | ~CriticalRisk(P1)}
+ 2. with [S7] {~PatientWaiting(?x_2) | Active(?x_2)}  => {~PatientWaiting(P1) | ~CriticalRisk(P1)}
+ 3. with fact PatientWaiting(P1) [env]                => {~CriticalRisk(P1)}
+ 4. with [R7] {~DL_Risk(?x_7,Critical,?p_7) | ~GreaterEq(?p_7,0.8) | CriticalRisk(?x_7)}
+    => {~DL_Risk(P1,Critical,?p_7) | ~GreaterEq(?p_7,0.8)}
+ 5. with fact DL_Risk(P1,Critical,0.91) [DL]  theta = {?p_7/0.91}  => {~GreaterEq(0.91,0.8)}
+ 6. builtin GreaterEq(0.91,0.8) is true -> literal removed  => [] (empty clause)
+=> KB AND ~RequiresICU(P1) is unsatisfiable, so RequiresICU(P1) is PROVED
+\end{lstlisting}
+The same query for P3 explores every branch and fails (\emph{not proved}), and
+\pred{RequiresICU(?x)} returns the answer $x=\mathrm{P1}$. A unit test checks that resolution and
+forward chaining agree on every Horn predicate.
+
+\section{Integration with the learned evidence}
+
+Predictions of Block 3 are ordinary facts used by rules R5--R8 with a confidence threshold (0.7 for
+\pred{High}, 0.8 for \pred{Critical}). On the running example the rules alone only conclude
+\pred{HighRisk(P1)} (chest pain and low pressure); P1 then needs an emergency bed with priority 2. It is
+the deep-learning evidence \pred{DL\_Risk(P1,Critical,p)} with $p\ge0.8$ that derives
+\pred{CriticalRisk(P1)}, hence \pred{RequiresICU(P1)} and priority 1, exactly as in the statement.
+The output of the block is the dictionary of requirements consumed by Search:
+\begin{lstlisting}
+P1  priority 1  needs Bed:ICU, Doctor:Cardiology, Equipment:ECG  [urgent evaluation]
+P2  priority 3  needs Room:Examination
+P3  priority 3  needs Room:Examination
+\end{lstlisting}
+
+\section{Limits}
+Thresholds are fixed; probabilities are only used as cut-offs (no probabilistic combination of
+contradictory ML and DL evidence); full recomputation would not scale to very large knowledge bases,
+where incremental truth maintenance would be needed; resolution covers only the Horn part of the
+rule base.

@@ -1,0 +1,196 @@
+\chapter{Block 6 -- The integrated intelligent agent}
+\label{ch:agent}
+
+\begin{keypoint}
+\textbf{Question:} how do knowledge, reasoning, learning, search and planning work together to produce
+an intelligent and adaptive decision?
+\end{keypoint}
+
+Blocks 1 to 5 each answer one question. Block 6 connects them into an agent that observes its
+environment, decides, acts, and \emph{reconsiders its decision when the world changes}.
+
+\section{The agent loop}
+
+The \code{EmergencyAgent} (\code{agent/agent.py}) owns the environment, the Reasoner, the risk
+predictor and a plan executor. Its behaviour is a loop of four operations (\cref{fig:loop}).
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  st/.style={draw=accent!70,fill=soft,rounded corners=3pt,align=center,minimum height=1.1cm,
+             text width=3.4cm,inner sep=4pt},
+  flow/.style={-{Stealth[length=2.4mm]},thick,color=ink},
+  lbl/.style={font=\scriptsize,color=ink,fill=white,inner sep=1.5pt,align=center}
+]
+\node[st] (p) at (0,0)      {\textbf{perceive}\\apply events to the environment};
+\node[st] (c) at (5.2,0)    {\textbf{check}\\is the current plan still right?};
+\node[st] (d) at (5.2,-2.6) {\textbf{deliberate}\\reason $\rightarrow$ search $\rightarrow$ plan};
+\node[st] (a) at (0,-2.6)   {\textbf{step}\\execute the next action};
+\draw[flow] (p) -- (c);
+\draw[flow] (c) -- node[lbl,right=2pt]{a reason\\to replan} (d);
+\draw[flow] (d) -- node[lbl,below=2pt]{new plan} (a);
+\draw[flow] (a) -- node[lbl,left=2pt]{events\\(assigned, \dots)} (p);
+\path[flow] (c) edge[loop above,looseness=6] node[lbl,above=1pt]{no reason: plan kept} (c);
+\end{tikzpicture}
+\caption{The agent loop. Every action executed in the environment produces events, which are
+perceived like external ones.}
+\label{fig:loop}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{perceive(events)} applies a structured event (new patient, new vitals, resource
+        failure, new resource, time) to the environment. The risk predictor and the Reasoner react
+        on their own, through the event subscriptions of Block 1.
+  \item \textbf{check()} returns the reasons to reconsider the plan, if any:
+        (i) the \emph{requirements changed} (a new patient, a priority or a need that changed);
+        (ii) a remaining step is \emph{no longer executable} or the plan no longer reaches its goal;
+        (iii) a resource \emph{became available} while some needs were unmet or covered by a fallback.
+        If there is no reason, the plan is kept: the agent does not replan for nothing (for example
+        when only the clock advances).
+  \item \textbf{deliberate(trigger)} runs the whole pipeline: Reasoner (Block 2) on the current KB,
+        which already contains the ML/DL evidence (Block 3); requirements; allocation (Block 4);
+        plan (Block 5), built with the progress already achieved; then \code{verify\_against\_block1}.
+  \item \textbf{step(n)} executes the next actions. Before each one it calls \code{check()} again,
+        and if the executor refuses a step (\code{PlanInvalid}) the agent deliberates instead of failing.
+\end{itemize}
+
+\paragraph{Re-optimisation when a resource is freed.} Search keeps the resources a patient already
+holds, which is right in general but would keep a critical patient in an emergency bed forever. When a
+resource of the needed type becomes free, \code{fallback\_upgrades} lists the fallbacks that could be
+upgraded; the agent searches again as if they were given back and keeps the new allocation only if its
+score is strictly better.
+
+\paragraph{The trace of a decision.} Every deliberation produces a \code{Cycle}: the trigger, the events
+perceived, the learned evidence, the inferences added and removed, the requirements and their changes,
+the proof of every priority-1 requirement, the allocation and the plan. \code{to\_text()} prints it and
+\code{to\_dict()} feeds the dashboard, so every decision can be explained after the fact.
+
+\section{Scenario 1: from patient information to an executed plan}
+
+On the example of the statement, the first cycle shows the complete chain. Block 3 adds
+\pred{ML\_Risk(P1,Critical,0.6891)} and \pred{DL\_Risk(P1,Critical,0.8395)}; the Reasoner first derives
+\pred{HighRisk(P1)} and \pred{Priority(P1,2)}, then \pred{CriticalRisk(P1)} through rule R7, which
+\emph{retracts} \pred{RequiresEmergencyBed(P1)} and \pred{Priority(P1,2)} (stratified negation at work).
+The agent justifies its main decision:
+\begin{lstlisting}
+Why RequiresICU(P1)?
+  RequiresICU(P1)  [Q2] {?x/P1}
+  |- Active(P1)  [S7] {?x/P1}
+  |  `- PatientWaiting(P1)  [env]
+  `- CriticalRisk(P1)  [R7] {?p/0.8395, ?x/P1}
+     |- DL_Risk(P1,Critical,0.8395)  [DL]
+     `- GreaterEq(0.8395,0.8)  [builtin: true]
+\end{lstlisting}
+Search allocates ICU1, D1 and ECG1 to P1 and ROOM1 to P2 (cost 9, 6 states expanded), Planning orders
+the 10 actions of \cref{ch:planning}, and the agent executes them: P1 and P2 end
+\emph{UnderTreatment}, P3 keeps waiting for the only examination room.
+
+\section{Why learning matters}
+\label{sec:why-learning}
+
+The same scenario is run with the risk predictor disabled:
+\begin{lstlisting}
+P1 with ML/DL    : priority 1, needs Bed:ICU, Doctor:Cardiology, Equipment:ECG
+P1 rules only    : priority 2, needs Bed:Emergency, Doctor:Cardiology, Equipment:ECG
+\end{lstlisting}
+The current vitals alone only give \pred{HighRisk(P1)} (rule R1). The GRU sees the five-hour
+deterioration (HR 105 $\rightarrow$ 132, SBP 110 $\rightarrow$ 84, SpO\textsubscript{2} 95 $\rightarrow$ 87)
+and gives \emph{Critical} with probability 0.84, above the 0.8 threshold of rule R7; the Random Forest,
+which only sees the present, says \emph{Critical} with 0.69, below its threshold. Learning, and
+specifically the model that reads the \emph{history}, changes the decision from an emergency bed to the
+ICU bed. This is the interaction between Blocks 2 and 3 that the statement asks for.
+
+\section{Scenario 3: a dynamic environment}
+\label{sec:agent-dynamic}
+
+The agent executes the first four steps of its plan; then the world changes (\cref{tab:dynamic}).
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}c >{\raggedright\arraybackslash}p{3.3cm} >{\raggedright\arraybackslash}p{3.6cm} X@{}}
+\toprule
+\textbf{Cycle} & \textbf{Event} & \textbf{Reason detected by \code{check}} & \textbf{New decision}\\
+\midrule
+-- & time advances to 10 & none & plan kept\\
+2 & P4 arrives (66 y, chest pain, fainting, HR 140, SBP 80, SpO\textsubscript{2} 85) &
+requirements changed: P4 is new (priority 1) &
+P1 keeps ICU1, D1, ECG1; P4 gets EB1 and D2 as fallbacks, its ECG is unmet (cost 188, 12 actions)\\
+3 & ICU1 fails (equipment failure) &
+step 1 \code{Transfer(P1,ICU1)} is no longer executable &
+P1 moves to EB1 (fallback) and keeps D1, ECG1; P4 gets EB2 and D2 (cost 229, 13 actions)\\
+4 & P2's vitals worsen (HR 118, SpO\textsubscript{2} 93, T 39.4, RR 24) &
+P2 priority 3 $\rightarrow$ 2, needs an emergency bed and a doctor &
+no bed or doctor left for P2 (unmet); the room goes to P3 (cost 284, 13 actions)\\
+\bottomrule
+\end{tabularx}
+\caption{Dynamic scenario: each event is perceived, checked, and only the relevant ones trigger a new
+decision.}
+\label{tab:dynamic}
+\end{table}
+
+Three points show that the agent \emph{adapts} rather than restarts. P4 is critical through rule R4
+(shock pattern: low pressure, tachycardia, severe hypoxemia), without any learned evidence needed. P1 is
+not re-evaluated after the ICU failure: \pred{Evaluated(P1)} was kept by \code{valid\_progress()}. And
+when P2 deteriorates, the agent prefers to leave a priority-2 patient waiting rather than take a bed from
+a critical patient, exactly as the costs of \cref{sec:search-hard-soft} intend.
+
+\section{Scenarios 4 and 5: a new resource and a deterioration}
+
+\paragraph{A new ICU bed.} After the dynamic scenario, a second ICU bed (ICU2) is added. \code{check}
+detects ``a resource became available while some needs were unmet or covered by a fallback'', and the
+re-optimisation finds a strictly better allocation:
+\begin{lstlisting}
+P1 gives back EB1 (fallback): a Bed:ICU is free again
+re-optimised allocation: score 286 -> 217
+ 1. Release(P1,EB1)            5. Reevaluate(P1,D1)
+ 2. ReserveICUBed(P1,ICU2)     6. ReserveBed(P2,EB1)
+ 3. Transfer(P1,ICU2)          7. Transfer(P2,EB1)
+ 4. StartMonitoring(P1,ICU2)   8. StartMonitoring(P2,EB1)
+\end{lstlisting}
+P1 moves to the new ICU bed and the emergency bed it frees goes to P2, who was waiting.
+
+\paragraph{Progressive deterioration.} Patient P3 (30 years, abdominal pain) receives three new series
+of vitals one hour apart. After every measurement the stale predictions are invalidated and the models
+re-run:
+\begin{center}\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}c l l l l@{}}
+\toprule
+\textbf{t} & \textbf{Vitals (HR, SBP, SpO\textsubscript{2}, RR)} & \textbf{ML / DL} & \textbf{Priority} & \textbf{Agent}\\
+\midrule
+0 & 80, 118, 98, 14 & Low / Low & 3 & examination room (waiting)\\
+1 & 108, 100, 93, 22 & High 0.47 / High 0.40 & 2 & replans: EB1 + D2, urgent evaluation\\
+2 & 120, 92, 90, 26 & Critical 0.76 / Critical 0.61 & 2 & plan kept (both below 0.8)\\
+3 & 132, 85, 87, 30 & Critical 0.85 / Critical 0.79 & 1 & replans: needs an ICU bed, EB1 as fallback\\
+\bottomrule
+\end{tabular}}
+\end{center}
+At $t=1$ the priority rises through the rules alone (R3: fever, tachycardia and tachypnea), since
+both probabilities are below the 0.7 threshold of R5 and R8. At $t=2$ both models already say \emph{Critical}, but with probabilities below the 0.8 threshold, so the
+agent does not overreact; at $t=3$ the Random Forest passes the threshold (rule R6) and the patient
+becomes priority 1. The agent deliberated three times in this scenario, only when the requirements
+actually changed.
+
+\section{Web dashboard}
+\label{sec:dashboard}
+
+The Streamlit application (\code{streamlit run app.py}) makes the agent usable without a terminal. The
+sidebar loads a scenario (the example of the statement, the dynamic one, or a JSON file), chooses A* or
+UCS and enables or disables learning; it also contains forms for the events of the environment: a new
+patient, new vitals or symptoms, a discharge, a resource taken down or added, time and scripted events,
+and the export of the current scenario. The main area has five tabs:
+\begin{itemize}
+  \item \textbf{Situation}: patients (vitals, status, evidence, priority) and resources (free, used,
+        unavailable);
+  \item \textbf{Agent decision}: the last \code{Cycle}, in four numbered steps (learned evidence,
+        reasoning and requirements, allocation, plan), with buttons to execute the next step, execute the
+        whole plan (with replanning on the way) or deliberate again;
+  \item \textbf{Reasoning}: the derived facts of a patient, the proof tree of any fact (forward
+        chaining), and a formal resolution proof of any query;
+  \item \textbf{Knowledge Base}: every fact with its source (\code{env}, \code{ML}, \code{DL},
+        \code{derived});
+  \item \textbf{History}: all decisions with their triggers, the executed actions and the events.
+\end{itemize}
+The dashboard calls the same \code{EmergencyAgent} as the demonstration script: it adds no logic of
+its own. It carries the mention that it is an educational simulation, not medical advice.

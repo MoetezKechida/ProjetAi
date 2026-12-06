@@ -1,0 +1,70 @@
+\chapter{Introduction}
+\label{ch:intro}
+
+\section{Context and objective}
+
+An emergency department is a small world with scarce resources and constant change: patients
+arrive, their condition evolves, beds break down, doctors become busy. Deciding who receives the
+only ICU bed requires knowledge about each patient, an assessment of their risk, an allocation of the
+available resources and an ordered set of actions, and the decision must be revised as soon as the
+situation changes.
+
+The objective of the project is to build \textbf{one} intelligent agent that covers this whole chain.
+The course techniques are not implemented as independent exercises: each one is a capability of the
+same agent and consumes the output of the previous one. The central question is the one of the
+project statement:
+
+\begin{keypoint}
+\emph{How can different Artificial Intelligence techniques cooperate within one intelligent agent to
+make decisions in a complex and dynamic emergency environment?}
+\end{keypoint}
+
+\section{The six blocks}
+
+The work is organised in six blocks, each owned by one member of the team and each answering one
+question (\cref{tab:blocks}). The interfaces between the blocks were agreed early, so that every block
+could be developed and tested on its own and then plugged into the agent.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}c>{\raggedright\arraybackslash}p{4.1cm}X>{\ttfamily}l@{}}
+\toprule
+& \textbf{Block} & \textbf{Question answered} & \textrm{\textbf{Package}}\\
+\midrule
+1 & Agent, environment, knowledge representation & What does the agent know about its environment, and how is it represented? & /\\
+2 & Logical reasoning & What can the agent logically conclude from its knowledge? & reasoning/\\
+3 & Machine and deep learning & What can the agent learn from patient data, and how does it enter the reasoning? & learning/\\
+4 & Search & Which resource allocation should the agent select? & search/\\
+5 & Planning & Which sequence of actions achieves the selected allocation? & planning/\\
+6 & Integration & Can the techniques cooperate and adapt to a changing environment? & agent/, app.py\\
+\bottomrule
+\end{tabularx}
+\caption{Blocks of the project, the question each one answers and where its code lives.}
+\label{tab:blocks}
+\end{table}
+
+\section{Running example}
+
+The report follows the example of the project statement throughout. The hospital has two doctors
+(D1 cardiologist, D2 general), one nurse, two emergency beds (EB1, EB2), one ICU bed (ICU1), one
+examination room and one ECG. Three patients are waiting:
+\begin{itemize}
+  \item \textbf{P1}, 72 years old, chest pain and shortness of breath; five measurements show a
+        steady deterioration (heart rate $105\to132$, systolic pressure $110\to84$,
+        SpO\textsubscript{2} $95\to87\,\%$);
+  \item \textbf{P2}, 45 years old, moderate fever, stable;
+  \item \textbf{P3}, 30 years old, abdominal pain, stable.
+\end{itemize}
+Later, a second critical patient (P4) arrives and the ICU bed fails, which invalidates the first
+decision. The expected behaviour is the one described in the statement: learned evidence makes P1
+critical, P1 receives the ICU bed and a cardiologist, a plan is produced, and the agent replans when
+the world changes instead of executing an obsolete plan.
+
+\section{Organisation of the report}
+
+\Cref{ch:architecture} describes the architecture and the contracts between the blocks.
+\Cref{ch:environment,ch:reasoning,ch:learning,ch:search,ch:planning} present the five technical
+blocks, each with its design choices, results and limits. \Cref{ch:agent} shows how they are
+integrated into one agent that adapts to a dynamic environment, with its two interfaces.
+\Cref{ch:evaluation} reports the tests and the complete scenarios, and \cref{ch:conclusion}
+concludes.

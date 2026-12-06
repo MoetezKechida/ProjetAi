@@ -1,0 +1,88 @@
+\chapter{Evaluation}
+\label{ch:evaluation}
+
+The agent is evaluated at three levels: unit tests for each block, quantitative experiments for the
+blocks where a measure makes sense (Blocks 3 and 4), and end-to-end scenarios for the integrated
+agent.
+
+\section{Unit tests}
+
+The project has \textbf{127 unit tests}, all passing (\code{python -m unittest discover}, about 45\,s,
+most of it spent loading the models). \Cref{tab:tests} summarises what they check.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}c r X@{}}
+\toprule
+\textbf{Block} & \textbf{Tests} & \textbf{What is checked}\\
+\midrule
+1 & 13 & parsing and queries of the KB, versioning, immutable and hashable \code{State}, assignments
+reflected in the KB, evidence invalidated when the vitals change, a resource failure breaks an
+assignment, input validation, JSON round trip, dynamic event files\\
+2 & 39 & unification (two-way, clashes, occurs check, chained bindings), rule parsing and safety,
+stratification and rejection of negative cycles, the example of the statement with and without ML/DL
+evidence, low-confidence evidence ignored, truth maintenance on new vitals, resolution (proof, failure,
+answer extraction, no use of derived facts) and agreement with forward chaining\\
+3 & 15 & NEWS2 bands and labels (the future, not the present; sepsis is critical), stratified split by
+patient, imputation, window padding, predictions are probability distributions, P1 more at risk than
+P3, the predictor writes and refreshes its facts\\
+4 & 29 & UCS and A* on a reference graph, the heuristic never overestimates, all variants (UCS, A*,
+with and without pruning) agree on the optimal cost, Greedy valid but not always optimal, no resource
+given twice, fallbacks and penalties, hard mode fails under scarcity, the result applies to the Block 1
+\code{State}, replanning keeps and releases resources, an obsolete allocation is refused, CLI commands\\
+5 & 17 & STRIPS semantics (preconditions, delete effects), A* and UCS give plans of the same length,
+the plan reaches Search's \code{goal\_state}, the executor refuses an obsolete step, replanning after
+the ICU failure reuses the progress, release then reassign\\
+6 & 14 & models loaded and evidence written, DL evidence leads to the ICU, learning changes the
+decision, an irrelevant event keeps the plan, a new critical patient and an ICU failure trigger
+replanning, the whole dynamic scenario, a new ICU bed upgrades a fallback, the models re-run when a
+patient deteriorates\\
+\midrule
+& \textbf{127} & \\
+\bottomrule
+\end{tabularx}
+\caption{Unit tests per block.}
+\label{tab:tests}
+\end{table}
+
+\section{Quantitative results}
+
+\begin{itemize}
+  \item \textbf{Block 3} (\cref{tab:ml-results}): on 5{,}967 test patients never seen during training,
+        the GRU reaches a macro-F1 of 0.490 and an AUROC of 0.785 for \emph{Critical}, against 0.424
+        and 0.762 for the best ML model (Random Forest) and 0.356 for the persistence baseline.
+  \item \textbf{Block 4} (\cref{tab:search-bench,tab:ablation}): on 40 generated scenarios with up to 30
+        patients, UCS and A* always return the optimal allocation, A* expands 17--37\,\% fewer states
+        than UCS, and Greedy is non-optimal in 23 of the 40 scenarios. Graph search with symmetry
+        pruning reduces the search by a factor of 250.
+  \item \textbf{Block 5}: on every scenario A* and UCS return plans of the same length, every plan is
+        validated twice before execution, and planning takes about 1\,ms.
+\end{itemize}
+
+\section{End-to-end scenarios}
+
+\Cref{tab:e2e} summarises the behaviour of the integrated agent on the scenarios of
+\cref{ch:agent}, each of which is also covered by a unit test of Block 6.
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.4cm} X c@{}}
+\toprule
+\textbf{Scenario} & \textbf{Expected behaviour, observed} & \textbf{Deliberations}\\
+\midrule
+Example of the statement & P1 critical through \pred{DL\_Risk(P1,Critical,0.84)}, ICU1 + D1 + ECG1, 10-action
+plan executed, P3 waits & 1\\
+Rules only & P1 only high risk: emergency bed, priority 2 & 1\\
+Dynamic (time, P4, ICU1 failure, P2 worse) & time alone does not trigger a decision; three replanning
+cycles, each with the right reason; no repeated evaluation; critical patients protected & 4\\
+New ICU bed & fallback upgraded, score 286 $\rightarrow$ 217, freed emergency bed given to P2 & 1\\
+Deterioration of P3 & models re-run on every measurement; replanning only when the priority changes
+(3 $\rightarrow$ 2 $\rightarrow$ 1), not on the intermediate measurement & 3\\
+\bottomrule
+\end{tabularx}
+\caption{End-to-end behaviour of the agent.}
+\label{tab:e2e}
+\end{table}
+
+All the computation of one deliberation (reasoning, search, planning) takes a few milliseconds on these
+scenarios; the only noticeable cost is the inference of the two models when a patient's data change.

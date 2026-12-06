@@ -1,0 +1,164 @@
+\chapter{Block 3 -- Machine learning and deep learning for risk prediction}
+\label{ch:learning}
+
+\begin{keypoint}
+\textbf{Question:} what useful information can the agent learn automatically from patient data, and
+how does this information become part of its reasoning?
+\end{keypoint}
+
+Rules cannot describe every pattern of deterioration. Block 3 learns the risk level of a patient from
+real data with two complementary models: a \textbf{machine-learning} model that looks at the patient
+\emph{now}, and a \textbf{deep-learning} model that looks at how the vital signs \emph{evolved}.
+
+\section{Dataset}
+
+We use the PhysioNet/Computing in Cardiology Challenge 2019~\cite{reyna,physionet}: open access, one
+row per ICU hour, \textbf{40{,}336 patients} from two hospital systems (Beth Israel Deaconess: 20{,}336
+patients, 8.8\,\% septic; Emory University: 20{,}000 patients, 5.7\,\% septic). It was chosen because it
+provides real \emph{time series} (needed by the deep-learning model), contains the same vital signs as
+Block 1, has reliable labels (Sepsis-3) and covers two hospitals. MIMIC-IV, eICU and HiRID require
+credentialed access; their open demos are too small; KTAS has no time series. We keep the age and
+the six vital signs of Block 1 and drop laboratory values, which the agent does not observe. Values are
+often missing (temperature 66\,\%, respiratory rate 15\,\%, other vitals 10--15\,\%).
+
+\section{Labels: four risk classes}
+
+PhysioNet only provides a binary sepsis label. For each hour $t$ we build four classes:
+\begin{itemize}
+  \item \textbf{Critical}: sepsis within the next 6 hours, \emph{or} a NEWS2 score~\cite{news2}
+        $\ge 9$ within the next 6 hours (severe decompensation, so that a patient in shock without
+        sepsis is also critical);
+  \item \textbf{High / Medium / Low}: the worst NEWS2 level within the next 6 hours (7--8 / 5--6 or one
+        red parameter / otherwise).
+\end{itemize}
+The labels are \textbf{not circular}: they use hours $>t$, the models only see hours $\le t$, and
+the NEWS2 score is never an input. In 39\,\% of the test windows the future level differs from the
+current one, so copying the present is not enough; a \emph{persistence} baseline that does exactly
+this measures the remaining risk.
+
+\section{Preprocessing}
+
+\begin{itemize}
+  \item \textbf{Split by patient, never by hour} (70/15/15\,\%): the hours of one patient are correlated,
+        and mixing them between training and test would inflate the scores. No patient is shared
+        between the three sets.
+  \item \textbf{Stratified split} on the patient profile (hospital $\times$ septic $\times$ worst NEWS2
+        level), so that the three sets have the same proportions (\cref{tab:split}).
+  \item \textbf{No leakage through preprocessing}: imputation medians, normalisation and class weights
+        are computed on the training patients only; model selection and early stopping use the
+        validation set; the test set is used once, at the end.
+  \item \textbf{Imputation}: last observation carried forward, then the training median; the
+        deep-learning model also receives a ``measured this hour'' flag per vital sign.
+  \item \textbf{Class imbalance} (Critical is 4\,\% of the windows): class weights (balanced for the ML
+        models, square root of the balanced weights for the GRU) rather than oversampling, which would
+        inflate $P(\text{Critical})$ while Block 2 applies probability thresholds.
+\end{itemize}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}l rr rrrr r@{}}
+\toprule
+& \textbf{patients} & \textbf{windows} & \textbf{Low} & \textbf{Medium} & \textbf{High} & \textbf{Critical} & \textbf{septic}\\
+\midrule
+train & 27{,}889 & 272{,}288 & 49.6\,\% & 39.1\,\% & 7.4\,\% & 3.9\,\% & 7.4\,\%\\
+validation & 5{,}978 & 58{,}623 & 50.8\,\% & 38.3\,\% & 7.0\,\% & 3.9\,\% & 7.4\,\%\\
+test & 5{,}967 & 58{,}042 & 50.3\,\% & 38.4\,\% & 7.4\,\% & 4.0\,\% & 7.4\,\%\\
+\bottomrule
+\end{tabular}
+\caption{Stratified split by patient (one window every 3 hours).}
+\label{tab:split}
+\end{table}
+
+\section{Models}
+
+\paragraph{Machine learning (current state).} Five candidates~\cite{sklearn}, all with class weights,
+trained on the current vitals and the age: logistic regression (linear reference), decision tree
+(readable thresholds), \textbf{Random Forest}~\cite{breiman} (non-linear, robust to noise), SVM with an
+RBF kernel and $k$-NN ($k=31$). The model kept is the best on the validation set.
+
+\paragraph{Deep learning (evolution).} A two-layer \textbf{GRU}~\cite{gru} (hidden size 64, about 42{,}000
+parameters) reads the last 6 hours $\times$ 13 features (six vitals, six ``measured'' flags, the age),
+trained with PyTorch~\cite{pytorch} and early stopping on the validation macro-F1 (stopped at epoch 14).
+A GRU rather than an LSTM: the same gating principle with two gates instead of three, fewer parameters,
+and equally good on short sequences.
+
+\section{Results}
+
+\Cref{tab:ml-results} reports the scores on the test set (58{,}042 windows of 5{,}967 patients never
+seen during training) and \cref{fig:cm} the confusion matrices.
+
+\begin{table}[ht]
+\centering\small
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}l c c c c c c c@{}}
+\toprule
+\textbf{Model} & \textbf{Val F1} & \textbf{Accuracy} & \textbf{Macro P} & \textbf{Macro R} & \textbf{Macro F1} & \textbf{Critical P / R / F1} & \textbf{AUROC Crit.}\\
+\midrule
+Persistence (rule) & -- & 0.611 & 0.417 & 0.362 & 0.356 & 0.00 / 0.00 / 0.00 & --\\
+Logistic regression & 0.365 & 0.495 & 0.370 & 0.416 & 0.368 & 0.07 / 0.23 / 0.11 & 0.729\\
+Decision tree & 0.403 & 0.541 & 0.401 & 0.454 & 0.402 & 0.13 / 0.26 / 0.18 & 0.712\\
+\textbf{Random Forest} & \textbf{0.426} & 0.559 & 0.426 & 0.474 & 0.424 & 0.21 / 0.24 / 0.22 & 0.762\\
+SVM (RBF) & 0.360 & 0.625 & 0.528 & 0.365 & 0.364 & 0.42 / 0.02 / 0.03 & 0.744\\
+$k$-NN & 0.368 & 0.617 & 0.541 & 0.360 & 0.362 & 0.54 / 0.03 / 0.06 & 0.695\\
+\midrule
+\textbf{GRU} (DL) & \textbf{0.494} & \textbf{0.646} & 0.533 & \textbf{0.475} & \textbf{0.490} & 0.44 / 0.18 / 0.25 & \textbf{0.785}\\
+\bottomrule
+\end{tabular}}
+\caption{Test scores. Macro averages over the four classes; the model of each family is selected on
+the validation macro-F1 (``Val F1'').}
+\label{tab:ml-results}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/cm_all_models.png}
+\caption{Confusion matrices on the test set (rows normalised).}
+\label{fig:cm}
+\end{figure}
+
+\paragraph{Comparison of the ML models.} The Random Forest has the best validation macro-F1 and the best
+AUROC of the ML family and is kept. Logistic regression is the weakest: a vital sign is dangerous at
+\emph{both} extremes, which is not linear. SVM and $k$-NN reach a high accuracy but almost never predict
+\emph{Critical} (recall 0.02--0.03): accuracy is misleading when Low and Medium dominate, which is why
+the comparison relies on macro-F1, per-class recall and AUROC.
+
+\paragraph{ML versus DL.} Both families beat the persistence baseline, so they learned more than ``the
+future looks like the present''. The GRU beats every ML model on macro-F1, accuracy and AUROC: the
+history of the vital signs carries information that a snapshot does not. The scores are close in both
+hospitals (macro-F1 0.483 and 0.495 for the GRU), so the models do not depend on one hospital's habits.
+The most important features of the Random Forest are the respiratory rate (0.25), the heart rate (0.24)
+and the systolic pressure (0.19).
+
+\section{Integration into the agent}
+
+A \code{RiskPredictor} attached to the environment predicts every patient, then re-runs whenever a
+patient arrives or its vitals or symptoms change. It writes its output with
+\code{env.record\_risk}, which emits a \code{risk\_recorded} event, so the Reasoner re-reasons
+automatically:
+\begin{center}\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}l l l l@{}}
+\toprule
+\textbf{Component} & \textbf{Sees} & \textbf{Writes} & \textbf{Rules (Block 2)}\\
+\midrule
+ML (Random Forest) & age + vitals now & \pred{ML\_Risk(P,Level,Prob)} & R5 (High $\ge$ 0.7), R6 (Critical $\ge$ 0.8)\\
+DL (GRU) & vitals of the last 6 hours & \pred{DL\_Risk(P,Level,Prob)} & R7 (Critical $\ge$ 0.8), R8 (High $\ge$ 0.7)\\
+\bottomrule
+\end{tabular}}
+\end{center}
+For patient P1 of the statement, the two models give the facts
+\pred{ML\_Risk(P1,Critical,0.69)} and \pred{DL\_Risk(P1,Critical,0.84)}. Only the DL evidence
+passes the 0.8 threshold of rule R7, so it is the
+\emph{evolution} of P1's vitals, seen by the GRU, that makes the agent reserve the ICU bed
+(\cref{sec:why-learning}).
+
+\section{Limits}
+The population is ICU patients, not an emergency department, and the data contain no symptoms (handled
+by the rules). The labels are constructed, and the recall of \emph{Critical} stays low (about 20\,\%
+at the most probable class): predicting sepsis from vital signs alone, without laboratory tests, is hard.
+Temperature is missing two hours out of three and imputation hides this uncertainty. The probabilities
+are not formally calibrated while Block 2 uses fixed thresholds: for P1 the ML model says
+\emph{Critical} at 0.69, which rule R6 ignores, so the threshold matters. Overfitting is limited by the
+split by patient, early stopping and regularisation: validation and test scores are close (0.426/0.424
+for the Random Forest, 0.494/0.490 for the GRU).

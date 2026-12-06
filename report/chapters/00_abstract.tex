@@ -1,0 +1,33 @@
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+
+This report presents an intelligent agent that assists decision-making in a \emph{simulated}
+emergency department. The agent receives patients, vital signs and hospital resources through a
+structured interface, represents them as symbolic facts, enriches them with risk predictions learned
+from real patient data, reasons about them with logical rules, allocates the scarce resources with
+informed search, turns the selected allocation into an ordered plan of actions, and reconsiders
+its decision whenever the environment changes.
+
+Each Artificial Intelligence technique of the course has one precise role, and none of them decides
+alone. A Random Forest and a GRU, trained on 40{,}336 ICU patients of the PhysioNet 2019 challenge,
+produce \pred{ML\_Risk} and \pred{DL\_Risk} facts. A stratified rule base with negation as failure
+turns this evidence and the observed vital signs into patient priorities and resource requirements,
+and a resolution prover justifies conclusions such as \pred{RequiresICU(P1)}. Uniform Cost Search and
+A* select the allocation of beds, doctors and equipment that minimises a penalty-based cost; a STRIPS
+planner orders the actions that achieve it; and an agent loop (perceive, check, deliberate, act)
+detects when a plan becomes obsolete and replans.
+
+On the scenario of the project statement, the learned deterioration of patient P1 is what makes the
+agent reserve the ICU bed; when the ICU bed fails and a second critical patient arrives, hard
+constraints have no solution, whereas the penalty formulation still returns the least harmful
+allocation and a new valid plan that reuses the work already done. The system is written in Python,
+is covered by 127 unit tests, and can be used through a command-line interface or a web dashboard.
+
+\medskip
+\noindent\textbf{Keywords:} intelligent agent, knowledge representation, forward chaining,
+resolution, unification, machine learning, GRU, uniform cost search, A*, STRIPS planning,
+dynamic replanning.
+
+\medskip
+\noindent\textit{Disclaimer: the hospital is an educational case study. The system is a simulation
+and decision-support prototype; it does not provide medical diagnosis or treatment recommendations.}

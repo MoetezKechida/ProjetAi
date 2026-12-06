@@ -1,0 +1,155 @@
+% ============================================================================
+%  GL4 Artificial Intelligence - Integrated Intelligent Agent for Emergency Management
+%  Project report.  Compile:  tectonic main.tex   (or pdflatex/latexmk, or Overleaf)
+% ============================================================================
+\documentclass[11pt,a4paper]{report}
+
+% ---- Team (check the spelling of every name before submitting) --------------
+\newcommand{\memberA}{Moetez Kechida}      % Block 1
+\newcommand{\memberB}{Aya Gaha}            % Block 2
+\newcommand{\memberC}{Samira Ben Gara Ali} % Block 3
+\newcommand{\memberD}{Mohamed Mhamdi}      % Block 4
+\newcommand{\memberE}{Elaa Guizani}        % Block 5
+\newcommand{\memberF}{Narimane Mezned}     % Block 6 + interface
+\newcommand{\repourl}{https://github.com/MoetezKechida/ProjetAi}
+
+% ---- Packages ---------------------------------------------------------------
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,multirow}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,shapes.geometric,backgrounds}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink,capitalise]{cleveref}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+
+% ---- Look -------------------------------------------------------------------
+\definecolor{ink}{HTML}{1F2933}
+\definecolor{accent}{HTML}{1C5CAB}
+\definecolor{soft}{HTML}{EEF3FA}
+\definecolor{codebg}{HTML}{F6F7F9}
+\definecolor{rulegray}{HTML}{C3C2B7}
+
+\titleformat{\chapter}[hang]{\Huge\bfseries\color{accent}}{\thechapter\hspace{0.6em}}{0pt}{}
+\titlespacing*{\chapter}{0pt}{-10pt}{18pt}
+\titleformat{\section}{\Large\bfseries\color{ink}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries\color{ink}}{\thesubsection}{0.6em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{gray}\nouppercase{\leftmark}}
+\fancyhead[R]{}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\small\thepage}\renewcommand{\headrulewidth}{0pt}}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+\captionsetup{font=small,labelfont=bf}
+\renewcommand{\arraystretch}{1.15}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{rulegray}, framesep=4pt,
+  columns=fullflexible, keepspaces=true,
+  breaklines=true, breakatwhitespace=false,
+  showstringspaces=false, upquote=true,
+  literate={->}{{$\rightarrow$}}1 {=>}{{$\Rightarrow$}}1 {~}{{$\neg$}}1
+           {|-}{{|-}}2 {`-}{{`-}}2 {θ}{{$\theta$}}1 {→}{{$\rightarrow$}}1
+}
+\lstdefinestyle{plain}{literate={->}{{->}}2 {=>}{{=>}}2 {~}{{\textasciitilde}}1}
+
+% code words and predicates may break after an underscore
+\newcommand{\code}[1]{\begingroup\def\_{\textunderscore\allowbreak}\texttt{#1}\endgroup}
+\newcommand{\pred}[1]{\begingroup\def\_{\textunderscore\allowbreak}\textsf{#1}\endgroup}
+\setlength{\emergencystretch}{2.5em}
+\newenvironment{keypoint}
+  {\begin{center}\begin{tikzpicture}\node[fill=soft,draw=accent!40,rounded corners=3pt,
+     inner sep=8pt,text width=0.92\linewidth]\bgroup}
+  {\egroup;\end{tikzpicture}\end{center}}
+
+% ============================================================================
+\begin{document}
+
+% ---- Title page -------------------------------------------------------------
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+  \centering
+  \vspace*{1.2cm}
+  {\large GL4 -- Artificial Intelligence\par}
+  \vspace{0.3cm}
+  {\large Academic year 2026--2027\par}
+  \vspace{2.2cm}
+  {\color{accent}\rule{\linewidth}{1pt}\par}
+  \vspace{0.6cm}
+  {\Huge\bfseries Integrated Intelligent Agent\\[4pt] for Emergency Management\par}
+  \vspace{0.5cm}
+  {\Large Project report\par}
+  \vspace{0.6cm}
+  {\color{accent}\rule{\linewidth}{1pt}\par}
+  \vspace{2cm}
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    \textbf{Block} & \textbf{Member}\\
+    \midrule
+    1 -- Agent, environment and knowledge representation & \memberA\\
+    2 -- Logical reasoning, deduction, unification, resolution & \memberB\\
+    3 -- Machine learning and deep learning & \memberC\\
+    4 -- Search and resource allocation & \memberD\\
+    5 -- Planning and decision making & \memberE\\
+    6 -- Integration, dynamic environment, interface & \memberF\\
+    \bottomrule
+  \end{tabular}
+  \vfill
+  {December 2026\par}
+  \vspace{0.3cm}
+  {\small Source code: \url{\repourl}\par}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+\pagenumbering{roman}
+\input{chapters/00_abstract}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+\input{chapters/01_introduction}
+\input{chapters/02_architecture}
+\input{chapters/03_environment}
+\input{chapters/04_reasoning}
+\input{chapters/05_learning}
+\input{chapters/06_search}
+\input{chapters/07_planning}
+\input{chapters/08_agent}
+\input{chapters/09_evaluation}
+\input{chapters/10_conclusion}
+
+\begin{thebibliography}{99}
+\addcontentsline{toc}{chapter}{References}
+\bibitem{aima} S.~Russell and P.~Norvig. \emph{Artificial Intelligence: A Modern Approach}, 4th edition. Pearson, 2021.
+\bibitem{robinson} J.~A.~Robinson. A machine-oriented logic based on the resolution principle. \emph{Journal of the ACM}, 12(1):23--41, 1965.
+\bibitem{apt} K.~R.~Apt, H.~A.~Blair and A.~Walker. Towards a theory of declarative knowledge. In \emph{Foundations of Deductive Databases and Logic Programming}, Morgan Kaufmann, 1988.
+\bibitem{kowalski} R.~Kowalski. Predicate logic as programming language. \emph{Proceedings of IFIP Congress}, 1974.
+\bibitem{reyna} M.~A.~Reyna et al. Early prediction of sepsis from clinical data: the PhysioNet/Computing in Cardiology Challenge 2019. \emph{Critical Care Medicine}, 48(2):210--217, 2020.
+\bibitem{physionet} A.~L.~Goldberger et al. PhysioBank, PhysioToolkit, and PhysioNet. \emph{Circulation}, 101(23):e215--e220, 2000.
+\bibitem{news2} Royal College of Physicians. \emph{National Early Warning Score (NEWS) 2}. London, 2017.
+\bibitem{breiman} L.~Breiman. Random forests. \emph{Machine Learning}, 45(1):5--32, 2001.
+\bibitem{gru} K.~Cho et al. Learning phrase representations using RNN encoder--decoder for statistical machine translation. \emph{EMNLP}, 2014.
+\bibitem{sklearn} F.~Pedregosa et al. Scikit-learn: machine learning in Python. \emph{JMLR}, 12:2825--2830, 2011.
+\bibitem{pytorch} A.~Paszke et al. PyTorch: an imperative style, high-performance deep learning library. \emph{NeurIPS}, 2019.
+\bibitem{astar} P.~E.~Hart, N.~J.~Nilsson and B.~Raphael. A formal basis for the heuristic determination of minimum cost paths. \emph{IEEE Transactions on Systems Science and Cybernetics}, 4(2):100--107, 1968.
+\bibitem{strips} R.~E.~Fikes and N.~J.~Nilsson. STRIPS: a new approach to the application of theorem proving to problem solving. \emph{Artificial Intelligence}, 2(3--4):189--208, 1971.
+\end{thebibliography}
+
+\end{document}

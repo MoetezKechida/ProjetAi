@@ -1,0 +1,142 @@
+\chapter{Block 5 -- Planning and intelligent decision making}
+\label{ch:planning}
+
+\begin{keypoint}
+\textbf{Question:} once the agent has selected a solution, what sequence of actions should it perform
+to achieve it?
+\end{keypoint}
+
+Search tells the agent \emph{which} configuration to reach (P1 in ICU1 with D1 and ECG1). It does not
+say that the bed must be reserved before the transfer, that the doctor must be assigned before the
+evaluation, or that a resource must be released before it is handed to another patient. Block 5 turns
+the selected allocation into an ordered, executable and verified sequence of actions.
+
+\section{Search versus planning}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}l X X@{}}
+\toprule
+& \textbf{Search (Block 4)} & \textbf{Planning (Block 5)}\\
+\midrule
+Question & \emph{Which} configuration? & \emph{In which order}, with which actions?\\
+State & $(i,\ \code{State})$: next need + who holds what & set of ground facts\\
+Output & \code{Allocation} with a target \code{goal\_state} & ordered list of STRIPS actions\\
+Cost & priorities, penalties, fallbacks & number of actions\\
+\bottomrule
+\end{tabularx}
+\caption{The two blocks answer different questions.}
+\label{tab:search-vs-planning}
+\end{table}
+
+Planning \textbf{never chooses resources}: its actions are grounded only on the (patient, resource)
+pairs selected by Search, so the two blocks cannot contradict each other. What Planning adds are the
+ordering constraints that Search ignores.
+
+\section{Representation}
+
+A planning state is a frozen set of ground facts read from the knowledge base (\pred{Active},
+\pred{CriticalRisk}, \pred{Available}, \pred{NotAvailable}, \pred{PatientWaiting},
+\pred{DoctorAssigned}, \pred{BedAssigned}, \dots) plus four facts that exist only in the plan:
+\pred{Evaluated}, \pred{PatientAt}, \pred{Monitored} and \pred{Reevaluated}. An action has
+preconditions, an add list and a delete list (STRIPS~\cite{strips}); applying it gives
+$(s \setminus \textit{del}) \cup \textit{add}$ and is refused if a precondition is false
+(\cref{tab:strips}).
+
+\begin{table}[ht]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{2.6cm}@{}}
+\toprule
+\textbf{Action} & \textbf{Preconditions} & \textbf{Add} & \textbf{Delete}\\
+\midrule
+\code{AssignDoctor(P,D)} & \pred{Active(P)}, \pred{Available(D)} & \pred{DoctorAssigned(P,D)}, \pred{NotAvailable(D)} & \pred{Available(D)}\\
+\code{ReserveICUBed(P,B)} & \pred{Active(P)}, \pred{CriticalRisk(P)}, \pred{Available(B)} & \pred{BedAssigned(P,B)}, \pred{NotAvailable(B)} & \pred{Available(B)}\\
+\code{ReserveBed(P,B)} & \pred{Active(P)}, \pred{Available(B)} & \pred{BedAssigned(P,B)}, \pred{NotAvailable(B)} & \pred{Available(B)}\\
+\code{ReserveRoom(P,R)} & \pred{Active(P)}, \pred{Available(R)} & \pred{RoomAssigned(P,R)}, \pred{NotAvailable(R)} & \pred{Available(R)}\\
+\code{AssignEquipment(P,E)} & \pred{Active(P)}, \pred{Available(E)} & \pred{EquipmentAssigned(P,E)}, \pred{NotAvailable(E)} & \pred{Available(E)}\\
+\code{Release(P,R)} & \pred{$\langle$Kind$\rangle$Assigned(P,R)} & \pred{Available(R)} & the assignment, \pred{NotAvailable(R)}\\
+\code{UrgentEvaluation(P,D)} & \pred{DoctorAssigned(P,D)}, \pred{Active(P)} & \pred{Evaluated(P)} & --\\
+\code{Transfer(P,X)} & \pred{BedAssigned(P,X)} or \pred{RoomAssigned(P,X)}; \pred{Evaluated(P)} if an evaluation is planned & \pred{PatientAt(P,X)} & --\\
+\code{StartMonitoring(P,X)} & \pred{PatientAt(P,X)} & \pred{Monitored(P)}, \pred{PatientUnderTreatment(P)} & \pred{PatientWaiting(P)}\\
+\code{Reevaluate(P,D)} & \pred{DoctorAssigned(P,D)}, \pred{Monitored(P)} & \pred{Reevaluated(P)} & --\\
+\bottomrule
+\end{tabularx}
+\caption{STRIPS actions (\code{AssignNurse} has the same shape as \code{AssignDoctor}).}
+\label{tab:strips}
+\end{table}
+
+\code{ReserveICUBed} requires \pred{CriticalRisk(P)}, as in the statement. A fallback chosen by Search
+(an emergency bed for an ICU need) is planned with \code{ReserveBed}: the real type of the resource
+names the action, so the plan never pretends that an emergency bed is an ICU bed.
+
+\section{From an allocation to a goal}
+
+The builder grounds the problem from the \code{Allocation}:
+\begin{enumerate}
+  \item a \code{Release} for every resource held but no longer needed, so that it can be handed over;
+  \item one assignment action per new (patient, resource) pair;
+  \item the goal facts: every assignment of Search's \code{goal\_state} must hold at the end;
+  \item for each patient, the clinical flow \emph{evaluate $\rightarrow$ transfer $\rightarrow$ monitor
+        $\rightarrow$ re-evaluate}. The urgent evaluation is planned only if the Reasoner flagged it
+        and a doctor is allocated; a patient without bed or room gets no transfer.
+\end{enumerate}
+Needs left unmet by Search become \emph{notes} (``the patient keeps waiting'') rather than silent omissions.
+
+\section{Planner}
+
+The planner performs a forward state-space search from the initial facts to any state that contains
+the goal facts, with \textbf{A*} and the heuristic
+\[
+h(s) = \left\lceil \frac{\#\{\text{goal facts not yet true in } s\}}{\textit{max\_add}} \right\rceil \times c_{\min},
+\]
+where \textit{max\_add} is the largest number of goal facts a single action can make true. It is
+\emph{admissible}, because at least that many actions are still needed, and \emph{consistent},
+because one action lowers $h$ by at most its own cost. UCS ($h=0$) is kept for comparison; both
+return plans of the same length. As in Block 4 the goal test is done when a node leaves the frontier.
+A final pass re-orders the actions by priority (releases first, then the most urgent patient's
+actions as soon as they are applicable); the reordered plan is simulated again and discarded if it
+were invalid.
+
+On the scenario of the statement (P1 critical thanks to the DL evidence) the planner returns:
+\begin{lstlisting}
+Plan (astar): 10 actions, cost 10, 10 states expanded, 0.97 ms
+   1. ReserveICUBed(P1,ICU1)      6. StartMonitoring(P1,ICU1)
+   2. AssignDoctor(P1,D1)         7. Reevaluate(P1,D1)
+   3. AssignEquipment(P1,ECG1)    8. ReserveRoom(P2,ROOM1)
+   4. UrgentEvaluation(P1,D1)     9. Transfer(P2,ROOM1)
+   5. Transfer(P1,ICU1)          10. StartMonitoring(P2,ROOM1)
+   note: P3: need Room:Examination unmet: the patient keeps waiting
+\end{lstlisting}
+This is the plan suggested in the statement (reserve the ICU bed, assign the cardiologist, transfer,
+monitor, re-evaluate), extended with the ECG and with P2.
+
+\section{Validity guarantees}
+
+A plan is executed on a real environment, so it is checked three times:
+\begin{enumerate}
+  \item \code{validate}: the finished plan is simulated from the initial state; a false precondition
+        or a missed goal raises an error, so an invalid plan is never returned;
+  \item \code{verify\_against\_block1}: the plan is replayed on the immutable Block 1 \code{State},
+        which refuses a busy resource or an inactive patient, and must end in exactly the allocation
+        selected by Search;
+  \item \code{Executor}: before every step the planning state is rebuilt from the \emph{current}
+        knowledge base, and the step is refused (\code{PlanInvalid}) if a precondition is false.
+\end{enumerate}
+
+\section{Dynamic environment}
+
+\code{Executor.still\_valid(plan, from\_step)} replays the remaining steps on the current state. When
+ICU1 fails after the first four steps, the answer is \emph{obsolete}:
+\code{Transfer(P1,ICU1)} misses \pred{BedAssigned(P1,ICU1)}. Replanning is then simply
+\code{allocate(\dots)} (Block 4 keeps what is still needed) followed by \code{make\_plan(\dots,
+progress=\dots)}. \code{Executor.valid\_progress()} keeps the progress facts that still make sense
+(\pred{Evaluated(P1)} stays, \pred{PatientAt(P1,ICU1)} is dropped), so the new plan does not repeat an
+urgent evaluation that was already done. On the dynamic scenario the new plan has 13 actions and moves
+P1 and the newly arrived P4 to the two emergency beds (\cref{sec:agent-dynamic}).
+
+\section{Limits}
+With the allocation fixed, the planner mostly \emph{orders} actions already chosen (about 10 states
+expanded), so the heuristic matters little at this size. Actions have no duration and cannot run in
+parallel. \pred{Evaluated} is not invalidated when the vitals worsen, nurses are never planned (Block 2
+produces no nurse requirement), and a need left unmet by Search is only reported, not re-negotiated.
